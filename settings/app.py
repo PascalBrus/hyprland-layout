@@ -144,6 +144,9 @@ class Window(Adw.ApplicationWindow):
 
         self.inspector = Adw.Bin()
         right = Gtk.ScrolledWindow(child=self.inspector, hexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        # A tall inspector would otherwise get its minimum height, and the GIF,
+        # which may shrink, would give up the difference.
+        right.get_child().set_vscroll_policy(Gtk.ScrollablePolicy.NATURAL)
         paned = Gtk.Paned(start_child=left, end_child=right, position=430, shrink_start_child=False,
                           shrink_end_child=False)
         return paned
