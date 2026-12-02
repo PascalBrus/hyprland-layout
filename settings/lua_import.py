@@ -56,6 +56,10 @@ class Unknown:
     why: str
 
 
+class Invalid(Unknown):
+    """A value it read that the setting can't take."""
+
+
 @dataclass
 class Table:
     """A table constructor: (key, value, line) in order; key None for a list item."""
@@ -209,6 +213,52 @@ def read(cat: Catalogue, entry, skip=None) -> Found:
     return reader.found
 
 
+@dataclass
+class Imported:
+    values: dict  # every setting -> the value to start from
+    overrides: dict  # workspace -> {name -> value}
+    also_set: dict  # name -> file:line, for each setting the user's own files set
+    couldnt: list  # [Problem]
+    rules: list  # for hypr.Layouts
+
+
+def import_config(cat: Catalogue, entry, hypr, skip=None, settings_file_sets=frozenset()) -> Imported:
+    """What the user has now, to start the app from.
+
+    A setting's value is Hyprland's live one (`hypr.option(name)`), unless
+    Hyprland isn't running, the build lacks the setting, or the Settings
+    file sets it (the live value is then the app's own): then it is the
+    value the files set, else the default. An invalid value in the files
+    always gives the default. The files give the overrides, the file:line
+    of each setting they set, and the Couldn't import list.
+    """
+    found = read(cat, entry, skip)
+    couldnt = list(found.couldnt)
+    values = {}
+    running = hypr.running()
+    for s in cat.settings:
+        mine = found.settings.get(s.name)
+        live = hypr.option(s.name) if running and s.name not in settings_file_sets else None
+        unusable = mine is not None and isinstance(mine.value, Unknown) and (
+            isinstance(mine.value, Invalid) or live is None)
+        if unusable:
+            couldnt.append(Problem(mine.where, f"{s.name}: {mine.value.why}; using the default {_lua_text(s.default)}"))
+            values[s.name] = s.default
+        elif live is not None:
+            values[s.name] = live
+        elif mine is not None:
+            values[s.name] = mine.value
+        else:
+            values[s.name] = s.default
+    return Imported(
+        values=values,
+        overrides={ws: {name: v.value for name, v in opts.items()} for ws, opts in found.overrides.items()},
+        also_set={name: v.where for name, v in found.settings.items()},
+        couldnt=couldnt,
+        rules=found.rules,
+    )
+
+
 class Reader:
     """Reads one config: the entry file and what it requires, sharing Found."""
 
@@ -353,7 +403,7 @@ def _opt_value(setting, value):
     if isinstance(value, (Unknown, Call)):
         return _unknown(value)
     if isinstance(value, Table) or value is None:
-        return Unknown(f"{_lua_text(value)} is not a value {setting.name} can take")
+        return Invalid(f"{_lua_text(value)} is not a value {setting.name} can take")
     text = value if isinstance(value, str) else _lua_text(value)
     out = None
     if setting.kind == "bool":
@@ -373,7 +423,7 @@ def _opt_value(setting, value):
             out = int(number)
     if out is not None and valid(setting, out):
         return out
-    return Unknown(f"{_lua_text(value)} is not a value {setting.name} can take")
+    return Invalid(f"{_lua_text(value)} is not a value {setting.name} can take")
 
 
 def _setting_value(setting, value):
@@ -384,7 +434,7 @@ def _setting_value(setting, value):
         value = float(value)
     if valid(setting, value):
         return value
-    return Unknown(f"{_lua_text(value)} is not a value {setting.name} can take")
+    return Invalid(f"{_lua_text(value)} is not a value {setting.name} can take")
 
 
 def _unknown(value) -> Unknown:

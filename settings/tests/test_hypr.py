@@ -1,4 +1,4 @@
-from hypr import Layouts
+from hypr import Layouts, option_value
 
 RULES = [
     {"workspaceString": "2", "enabled": True, "layout": "threecol"},
@@ -37,3 +37,14 @@ def test_not_threecol_only_when_known():
     assert Layouts("dwindle", RULES, LIVE).not_threecol("3")
     assert not Layouts("dwindle", RULES, LIVE).not_threecol("2")
     assert not Layouts.unknown().not_threecol("3")
+
+
+def test_option_value_reads_getoption_replies():
+    # As hyprctl -j getoption gives them on 0.57.2.
+    assert option_value({"option": "plugin:threecol:left_width", "float": 0.300000, "set": True}) == 0.3
+    assert option_value({"option": "plugin:threecol:left_rows", "int": 2, "set": True}) == 2
+    assert option_value({"option": "plugin:threecol:right_rows", "int": -9223372036854775808, "set": False}) \
+        == "unlimited"
+    assert option_value({"option": "plugin:threecol:fill_first", "str": "left", "set": False}) == "left"
+    assert option_value({"option": "plugin:threecol:wrap.focus", "bool": False, "set": True}) is False
+    assert option_value(None) is None  # "no such option" isn't JSON: the build lacks it
