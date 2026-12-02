@@ -71,8 +71,16 @@ if(THREECOL_TESTS)
         tests/core/CentredMasterTest.cpp
         tests/core/MasterMessagesTest.cpp
         tests/core/NextPrevTest.cpp
-        tests/core/CycleTest.cpp)
-    target_link_libraries(threecol_tests PRIVATE threecol_core GTest::gtest_main)
+        tests/core/CycleTest.cpp
+        tests/core/ResolveCasesTest.cpp)
+    # The shared resolveSettings cases, read with glaze (which Hyprland needs too).
+    find_package(glaze REQUIRED)
+    target_link_libraries(threecol_tests PRIVATE threecol_core GTest::gtest_main glaze::glaze)
+    target_compile_definitions(threecol_tests PRIVATE
+        THREECOL_RESOLVE_CASES="${CMAKE_CURRENT_SOURCE_DIR}/tests/resolve_cases.json")
+    # A changed case file rebuilds the test, so its cases are discovered again.
+    set_property(SOURCE tests/core/ResolveCasesTest.cpp APPEND PROPERTY OBJECT_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/resolve_cases.json)
     target_compile_options(threecol_tests PRIVATE ${THREECOL_WARNINGS})
     gtest_discover_tests(threecol_tests)
 
