@@ -1,13 +1,26 @@
 #!/bin/sh
-# Checks the docs and the style of the staged lines, then builds with warnings
-# as errors, runs the unit suite and syntax-checks the Lua examples. Turned on
-# per clone with: git config core.hooksPath .githooks
-# The build and the docs check read the working tree, not only what is staged.
+# Checks the docs, the Settings app's Catalogue and the style of the staged
+# lines, then builds with warnings as errors, runs the unit suite and
+# syntax-checks the Lua examples. Turned on per clone with:
+# git config core.hooksPath .githooks
+# The build, the docs check and the Catalogue check read the working tree, not
+# only what is staged.
 set -e
 cd "$(git rev-parse --show-toplevel)"
 
 # Code names in the docs still exist in the code.
 python3 -I .githooks/doc-names.py
+
+# The Settings app's Catalogue agrees with Config.cpp, the defaults and the README.
+python3 -I .githooks/catalogue.py
+
+# The Settings app's tests, when a commit touches the app, the shared cases
+# (tests/resolve_cases.json, from the resolve port) or a source the Catalogue
+# check's tests read.
+if git diff --cached --name-only | grep -qE '^settings/|^tests/resolve_cases\.json$|^\.githooks/catalogue\.py$|^README\.md$|^src/plugin/Config\.(cpp|hpp)$|^src/core/Settings\.hpp$'; then
+    python3 -c 'import pytest' 2> /dev/null || { echo "pre-commit: the Settings app tests need pytest (python-pytest)" >&2; exit 1; }
+    python3 -m pytest -q -p no:cacheprovider settings/ || { echo "pre-commit: Settings app tests failed" >&2; exit 1; }
+fi
 
 # Staged C++ lines follow .clang-format. Fix them with: git clang-format
 git clang-format --staged --diff -q -- src tests > /dev/null || {
