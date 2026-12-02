@@ -105,11 +105,9 @@ static int press(char* combo) {
             }
         }
     }
-    uint32_t held = 0;
     for (uint32_t i = 0; i < nmods; i++)
         send_key(mods[i], 1);
-    held = mask;
-    send_mods(held);
+    send_mods(mask);
     send_key(key, 1);
     send_key(key, 0);
     for (uint32_t i = nmods; i-- > 0;)
