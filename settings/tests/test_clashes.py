@@ -2,7 +2,9 @@
 adds, and through clashes for the live binds Hyprland reports."""
 
 from catalogue import load
-from clashes import Other, doubles, outside, warning
+from clashes import Other, doubles, kept, outside, stays, warning
+from keys import parse
+from lua_import import KeyBind
 from keys import Bind
 from model import Model
 
@@ -98,10 +100,10 @@ def test_the_apps_own_bind_isnt_outside():
 def test_the_saved_combos_are_the_apps_own_until_the_next_save():
     m = Model(CAT, {}, saved_binds={FOCUS_DOWN: [Bind("SUPER + J")]})
     m.add_combo(FOCUS_LEFT, "SUPER + H")
-    assert m.saved_combos() == {"SUPER + J"}
+    assert m.saved_combos() == ["SUPER + J"]
 
     m.mark_saved()
-    assert m.saved_combos() == {"SUPER + J", "SUPER + H"}
+    assert sorted(m.saved_combos()) == ["SUPER + H", "SUPER + J"]
 
 
 def test_binds_in_a_submap_and_catch_alls_dont_clash():
@@ -156,3 +158,86 @@ def test_unsaved_combos_are_counted():
     assert len(doubles(m.binds(), KITTY | {"SUPER + K": [Other("exec firefox")]}, m.label)) == 2
     m.remove_combo(FOCUS_LEFT, 0)
     assert len(doubles(m.binds(), KITTY, m.label)) == 0
+
+
+# ── outside binds named from the user's files (#112) ─────────────────────
+
+def mine(key, what, where, target=None, read=True):
+    """A bind lua_import found in the user's files."""
+    return KeyBind(key, parse(key), target, {}, what, where, read)
+
+
+def test_an_outside_bind_in_the_users_files_is_named_with_its_file_and_line():
+    found = outside([live(64, "Return"), live(64, "J", "function: 0x1")], own=[], files=[
+        mine("SUPER + Return", 'hl.dsp.exec_cmd("kitty")', "hyprland.lua:42"),
+        mine("MOD4 + J", "a Lua function", "binds.lua:3", read=False)])
+
+    assert found == {
+        "SUPER + Return": [Other('hl.dsp.exec_cmd("kitty")', "hyprland.lua:42", "SUPER + Return")],
+        "SUPER + J": [Other("a Lua function", "binds.lua:3", "MOD4 + J", by_hand=True)],
+    }
+
+
+def test_hyprctl_names_only_the_binds_the_files_dont_account_for():
+    # Two live binds on SUPER + J: the user's Focus left (not outside) and one
+    # in a loop the parser couldn't read; and the app's own on SUPER + H.
+    found = outside([live(64, "J", "HL.Dispatcher(focus)"), live(64, "J", "HL.Dispatcher(exec_cmd)"),
+                     live(64, "H", "HL.Dispatcher(focus)")], own=["SUPER + H"], files=[
+        mine("SUPER + J", FOCUS_LEFT, "binds.lua:1", target=FOCUS_LEFT)])
+
+    assert found == {"SUPER + J": [Other("exec_cmd")]}
+
+
+def test_a_bind_in_the_files_the_saved_settings_file_unbinds_isnt_live():
+    # The Settings file unbound the user's MOD4 + J, so the one live bind left
+    # on SUPER + J (besides the app's own) is the one hyprctl alone sees.
+    found = outside([live(64, "J", "HL.Dispatcher(exec_cmd)"), live(64, "J", "HL.Dispatcher(focus)")],
+                    own=["SUPER + J"], files=[mine("MOD4 + J", FOCUS_LEFT, "binds.lua:1", target=FOCUS_LEFT)],
+                    unbound=["mod4+j", "SUPER + J"])
+
+    assert found == {"SUPER + J": [Other("exec_cmd")]}
+
+
+# ── what Save can't override (#112) ──────────────────────────────────────
+
+WIDER = 'hl.dsp.layout("resize wider")'
+
+
+def test_the_keys_outside_binds_use_are_kept():
+    keep_bound, keep_keys = kept({
+        "SUPER + J": [Other('hl.dsp.exec_cmd("kitty")', "hyprland.lua:4", "MOD4 + J")],
+        "SUPER + K": [Other("exec_cmd")],  # hyprctl alone: its spelling isn't known
+    })
+
+    assert (keep_bound, keep_keys) == ({"SUPER + K"}, {"MOD4 + J"})
+
+
+def test_a_hand_written_bind_save_cant_remove_must_be_removed_by_hand():
+    # Save unbinds the keys import found (unbind) and each combo the app
+    # binds, in the one spelling; hl.unbind ignores case and spaces only.
+    files = [
+        mine("super+h", FOCUS_LEFT, "binds.lua:1", target=FOCUS_LEFT),  # the one spelling: removed
+        mine("MOD4 + H", FOCUS_LEFT, "binds.lua:2", target=FOCUS_LEFT),  # MOD4, not imported
+        mine("SHIFT + SUPER + L", WIDER, "binds.lua:3", target=WIDER),  # other order, not imported
+        mine("MOD4 + J", FOCUS_DOWN, "binds.lua:4", target=FOCUS_DOWN),  # imported: removed
+        mine("SUPER + K", FOCUS_DOWN, "binds.lua:5", target=FOCUS_DOWN),  # imported, but an outside bind uses it
+        mine("SUPER + X", "a Lua function", "binds.lua:6", read=False),  # outside: never unbound
+    ]
+
+    left = stays(files, unbind=["MOD4 + J", "SUPER + K"], keep_bound=set(), keep_keys={"SUPER + K"})
+
+    assert left == {
+        "SUPER + H": [Other(FOCUS_LEFT, "binds.lua:2", "MOD4 + H", by_hand=True)],
+        "SUPER + SHIFT + L": [Other(WIDER, "binds.lua:3", "SHIFT + SUPER + L", by_hand=True)],
+        "SUPER + K": [Other(FOCUS_DOWN, "binds.lua:5", "SUPER + K", by_hand=True)],
+    }
+
+
+def test_the_louder_warning_says_both_run_and_to_remove_it_by_hand():
+    assert warning([Other(FOCUS_LEFT, "binds.lua:2", "MOD4 + H", by_hand=True)]) == (
+        'Also bound to hl.dsp.focus({ direction = "left" }) as MOD4 + H (binds.lua:2); Save can\'t remove it,'
+        " so both run: remove it by hand")
+    assert warning([Other("a Lua function", "binds.lua:6", "SUPER + X", by_hand=True),
+                    Other('hl.dsp.exec_cmd("kitty")', "hyprland.lua:4", "SUPER + X")]) == (
+        'Also bound to a Lua function (binds.lua:6) and to hl.dsp.exec_cmd("kitty") (hyprland.lua:4);'
+        " Save can't remove a Lua function, so all run: remove it by hand")

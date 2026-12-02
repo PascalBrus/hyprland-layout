@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from catalogue import Catalogue, valid
-from keys import DESCRIPTION, FIXED, SWITCHES, ComboError, key_string, parse
+from keys import DESCRIPTION, FIXED, SWITCHES, Bind, ComboError, key_string, parse
 
 
 @dataclass(frozen=True)
@@ -234,6 +234,9 @@ class Imported:
     also_set: dict  # name -> file:line, for each setting the user's own files set
     couldnt: list  # [Problem]
     rules: list  # for hypr.Layouts
+    binds: dict = field(default_factory=dict)  # Bind target Lua -> [Bind], the user's binds for it
+    unbind: list = field(default_factory=list)  # their keys as written, for the Settings file to unbind
+    found_binds: list = field(default_factory=list)  # [KeyBind]: every bind found, for clashes
 
 
 def import_config(cat: Catalogue, entry, hypr, skip=None, settings_file_sets=frozenset()) -> Imported:
@@ -264,13 +267,29 @@ def import_config(cat: Catalogue, entry, hypr, skip=None, settings_file_sets=fro
             values[s.name] = mine.value
         else:
             values[s.name] = s.default
+    binds, unbind = _binds(found)
     return Imported(
         values=values,
         overrides={ws: {name: v.value for name, v in opts.items()} for ws, opts in found.overrides.items()},
         also_set={name: v.where for name, v in found.settings.items()},
         couldnt=couldnt,
         rules=found.rules,
+        binds=binds,
+        unbind=unbind,
+        found_binds=found.binds,
     )
+
+
+def _binds(found: Found) -> tuple[dict, list]:
+    """The user's binds for the Bind targets, each combo once per target, and their keys, each once."""
+    binds, unbind = {}, {}
+    for b in found.binds:
+        if b.target is None:
+            continue
+        unbind.setdefault(key_string(b.key), b.key)
+        if all(x.combo != b.combo for x in binds.get(b.target, ())):
+            binds.setdefault(b.target, []).append(Bind(b.combo, b.options))
+    return binds, list(unbind.values())
 
 
 class Reader:

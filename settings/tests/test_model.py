@@ -333,3 +333,16 @@ def test_taking_what_is_saved_leaves_it_clean():
     m.take({"step": 0.07}, {"2": {"left_rows": 0}})
 
     assert not m.dirty
+
+
+def test_taking_an_imports_binds_replaces_the_combos_and_the_keys_to_unbind_as_unsaved_changes():
+    focus_left = 'hl.dsp.focus({ direction = "left" })'
+    m = Model(CAT, {}, saved_binds={focus_left: [Bind("SUPER + H")]}, saved_unbind=["SUPER + H"])
+
+    m.take({}, {}, {focus_left: [Bind("SUPER + H")]}, ["MOD4 + H"])
+
+    assert m.binds() == {focus_left: [Bind("SUPER + H")]}
+    assert m.unbind() == ["MOD4 + H"]
+    assert m.dirty  # the keys to unbind changed
+    m.mark_saved()
+    assert not m.dirty
