@@ -208,3 +208,28 @@ def test_reverting_the_global_value_keeps_the_overrides():
     assert m.value("left_rows") == 1
     assert m.overrides() == {"2": {"left_rows": 0}}
     assert m.changed_globals() == set()
+
+
+# ---- import ----
+
+
+def test_taking_an_import_replaces_the_values_and_overrides_as_unsaved_changes():
+    m = Model(CAT, {"step": 0.07, "left_rows": 3}, {"2": {"left_rows": 0}, "4": {"fill_first": "right"}})
+    m.set("min_width", 0.2)
+
+    m.take({"step": 0.07, "left_rows": 2, "fill_first": "right"}, {"2": {"left_rows": 0}, "name:web": {"left_rows": 2}})
+
+    assert m.value("left_rows") == 2
+    assert m.value("min_width") == 0.1  # back to the default: the import didn't set it
+    assert m.overrides() == {"2": {"left_rows": 0}, "name:web": {"left_rows": 2}}
+    assert m.changed_globals() == {"left_rows", "fill_first"}
+    assert m.changed_overrides() == {("4", "fill_first"), ("name:web", "left_rows")}
+    assert m.dirty
+
+
+def test_taking_what_is_saved_leaves_it_clean():
+    m = Model(CAT, {"step": 0.07}, {"2": {"left_rows": 0}})
+
+    m.take({"step": 0.07}, {"2": {"left_rows": 0}})
+
+    assert not m.dirty
