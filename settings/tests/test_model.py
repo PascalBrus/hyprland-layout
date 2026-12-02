@@ -1,6 +1,7 @@
 import pytest
 
 from catalogue import load
+from keys import Bind, ComboError
 from model import Model
 
 CAT = load()
@@ -87,6 +88,105 @@ def test_row_text_shows_the_current_value():
 
     assert [m.text(n) for n in ("min_width", "left_rows", "right_rows", "fill_first", "centre_master", "persist")] == [
         "0.12", "0", "Unlimited", "Left", "off", "on"]
+
+
+FOCUS_LEFT = 'hl.dsp.focus({ direction = "left" })'
+WIDER = 'hl.dsp.layout("resize wider")'
+DRAG = "hl.dsp.window.drag()"
+FOCUS = next(d for d in CAT.dispatchers if d.readme == FOCUS_LEFT)
+
+
+def test_a_typed_combo_is_added_to_its_target_in_the_one_spelling():
+    m = Model(CAT, {})
+
+    m.add_combo(FOCUS_LEFT, "super+h")
+    m.add_combo(FOCUS_LEFT, "MOD4 + left")
+
+    assert m.combos(FOCUS_LEFT) == (Bind("SUPER + H"), Bind("SUPER + Left"))
+    assert m.dirty
+    assert m.changed_groups() == {"Hyprland dispatchers"}
+    assert m.binds() == {FOCUS_LEFT: [Bind("SUPER + H"), Bind("SUPER + Left")]}
+
+
+def test_a_combo_that_doesnt_parse_changes_nothing():
+    m = Model(CAT, {})
+
+    with pytest.raises(ComboError, match="unknown key"):
+        m.add_combo(FOCUS_LEFT, "SUPER + nosuchkey")
+    assert m.combos(FOCUS_LEFT) == ()
+    assert not m.dirty
+
+
+def test_a_target_holds_a_combo_once():
+    m = Model(CAT, {})
+    m.add_combo(FOCUS_LEFT, "SUPER + H")
+
+    with pytest.raises(ComboError, match="already"):
+        m.add_combo(FOCUS_LEFT, "super + h")
+
+
+def test_new_combos_start_with_the_targets_default_options():
+    m = Model(CAT, {})
+
+    m.add_combo(WIDER, "SUPER + ALT + L")
+    m.add_combo(DRAG, "SUPER + mouse:272")
+
+    assert m.combos(WIDER) == (Bind("SUPER + ALT + L", {"repeating": True}),)
+    assert m.combos(DRAG) == (Bind("SUPER + mouse:272", {"mouse": True}),)
+    with pytest.raises(ComboError, match="mouse button"):
+        m.add_combo(DRAG, "SUPER + H")
+
+
+def test_options_switch_and_describe_a_combo():
+    m = Model(CAT, {})
+    m.add_combo(WIDER, "SUPER + ALT + L")
+
+    m.set_option(WIDER, 0, "repeating", False)
+    m.set_option(WIDER, 0, "locked", True)
+    m.set_option(WIDER, 0, "description", "wider")
+
+    assert m.combos(WIDER) == (Bind("SUPER + ALT + L", {"locked": True, "description": "wider"}),)
+
+
+def test_mouse_and_kept_options_cant_be_changed():
+    m = Model(CAT, {}, {DRAG: [Bind("SUPER + mouse:272", {"mouse": True, "long_press": True})]})
+
+    with pytest.raises(ValueError, match="mouse"):
+        m.set_option(DRAG, 0, "mouse", False)
+    with pytest.raises(ValueError, match="long_press"):
+        m.set_option(DRAG, 0, "long_press", False)
+    assert not m.dirty
+
+
+def test_removing_a_saved_combo_and_adding_it_back_is_clean():
+    m = Model(CAT, {}, {FOCUS_LEFT: [Bind("SUPER + H")]})
+
+    m.remove_combo(FOCUS_LEFT, 0)
+    assert m.dirty and m.combos(FOCUS_LEFT) == ()
+    m.add_combo(FOCUS_LEFT, "SUPER + H")
+
+    assert not m.dirty
+
+
+def test_saving_makes_the_combos_the_saved_ones():
+    m = Model(CAT, {})
+    m.add_combo(FOCUS_LEFT, "SUPER + H")
+
+    m.mark_saved()
+
+    assert not m.dirty
+    assert m.combos(FOCUS_LEFT) == (Bind("SUPER + H"),)
+
+
+def test_a_dispatcher_row_shows_its_keys():
+    m = Model(CAT, {})
+    assert m.keys_text(FOCUS) == "no keys"
+
+    m.add_combo('hl.dsp.focus({ direction = "right" })', "SUPER + L")
+    assert m.keys_text(FOCUS) == "SUPER + L"
+
+    m.add_combo(FOCUS_LEFT, "SUPER + H")
+    assert m.keys_text(FOCUS) == "SUPER + H, SUPER + L"
 
 
 def test_a_long_saved_fraction_is_clean_again_after_changing_it_back():
