@@ -208,6 +208,31 @@ hl.bind("SUPER + R", hl.dsp.layout("reset"))
 """
 
 
+def test_the_unbind_is_skipped_for_a_combo_an_outside_bind_uses():
+    lua = write(CAT, {}, binds={
+        FOCUS_LEFT: [Bind("SUPER + H"), Bind("SUPER + J")],
+        RESET: [Bind("SUPER + R")],
+    }, keep_bound={"SUPER + J", "SUPER + Return"})
+
+    assert lua == GUARDED_EMPTY + """
+hl.unbind("SUPER + H")
+hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))
+hl.bind("SUPER + J", hl.dsp.focus({ direction = "left" }))
+hl.unbind("SUPER + R")
+hl.bind("SUPER + R", hl.dsp.layout("reset"))
+"""
+
+
+def test_a_combo_on_two_targets_is_unbound_once_so_both_binds_stay():
+    lua = write(CAT, {}, binds={FOCUS_LEFT: [Bind("SUPER + J")], RESET: [Bind("SUPER + J")]})
+
+    assert lua == GUARDED_EMPTY + """
+hl.unbind("SUPER + J")
+hl.bind("SUPER + J", hl.dsp.focus({ direction = "left" }))
+hl.bind("SUPER + J", hl.dsp.layout("reset"))
+"""
+
+
 def test_bind_options_mouse_targets_and_kept_options():
     lua = write(CAT, {}, binds={
         WIDER: [Bind("SUPER + ALT + L", {"repeating": True}),

@@ -117,8 +117,9 @@ def file_text():
 
 @check
 def typed_bind_runs_after_reload():
-    """A combo typed for Focus left, already bound by examples/binds.lua, is saved, replaces that bind
-    after a reload, and runs Focus left. The next start reads it back."""
+    """A combo typed for Focus left, already bound by examples/binds.lua, is saved and runs Focus left after
+    a reload. The next start reads it back. Until the import (#111/#112) reads examples/binds.lua, its
+    SUPER + R is a bind outside the app, so since #110 it is kept: no unbind, both binds stay."""
     app.fresh()
     app.launch()
     a = app.root()
@@ -132,17 +133,16 @@ def typed_bind_runs_after_reload():
     expect("SUPER + R" in app.labels(a), "the list row doesn't show SUPER + R")
     app.press(app.button(a, "Save"))
     text = file_text()
-    want = ('hl.unbind("SUPER + R")\n'
-            f'hl.bind("SUPER + R", hl.dsp.focus({{ direction = "left" }}), {{ description = "{TAG}" }})\n')
-    expect(want in text, f"the file doesn't bind SUPER + R as wanted: {text!r}")
+    want = (f'hl.bind("SUPER + R", hl.dsp.focus({{ direction = "left" }}), {{ description = "{TAG}" }})\n')
+    expect(want in text and "hl.unbind" not in text, f"the file doesn't bind SUPER + R as wanted: {text!r}")
     luac = subprocess.run(["luac", "-p", FILE], capture_output=True, text=True)
     expect(luac.returncode == 0, f"luac -p: {luac.stderr.strip()}")
     app.quit_app()
 
     load_settings_file()
     on_r = binds_on(SUPER, "R")
-    expect(len(on_r) == 1, f"{len(on_r)} binds on SUPER + R, want 1 (examples' reset unbound): {on_r}")
-    expect(on_r and on_r[0].get("description") == TAG, f"the bind on SUPER + R isn't the saved one: {on_r}")
+    expect(len(on_r) == 2, f"{len(on_r)} binds on SUPER + R, want 2 (examples' reset kept, #110): {on_r}")
+    expect(on_r and on_r[-1].get("description") == TAG, f"the last bind on SUPER + R isn't the saved one: {on_r}")
     c.windows(1, ["T1", "T2"])  # Master T1, Left T2
     n.focus("T1")
     run_bind("SUPER + R")
@@ -169,7 +169,7 @@ def moved_combo_removes_the_old_bind():
     app.press(app.button(a, "Save"))
     app.quit_app()
     load_settings_file()
-    expect([b.get("description") for b in binds_on(SUPER, "R")] == [TAG], "SUPER + R wasn't bound first")
+    expect([b.get("description") for b in binds_on(SUPER, "R")] == ["", TAG], "SUPER + R wasn't bound first")
 
     app.launch()
     a = app.root()
