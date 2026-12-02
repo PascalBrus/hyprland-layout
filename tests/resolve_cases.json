@@ -1,0 +1,12 @@
+{
+  "about": "Shared cases for resolveSettings (src/core/Settings.cpp) and its Python port (settings/resolve.py). Each case: the global values (the rest are the defaults), workspace 3's layout_opts, the values workspace 3 resolves to, and its warnings in order: the rule broken, and whether the workspace's own layout_opts caused it. Run by tests/core/ResolveCasesTest.cpp under ctest and by settings/tests/test_resolve.py under pytest.",
+  "cases": [
+    {
+      "name": "centre_master averages unequal widths",
+      "global": {"left_width": 0.2, "right_width": 0.3},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 1, "right_rows": "unlimited", "centre_master": true},
+      "warnings": [{"rule": "centre_equal_widths", "workspace": false}]
+    }
+  ]
+}

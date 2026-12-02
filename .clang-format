@@ -69,3 +69,7 @@ AlignConsecutiveDeclarations:
   AcrossComments: true
 
 NamespaceIndentation: All
+---
+# tests/resolve_cases.json sits next to the C++ tests; it is not formatted.
+Language: Json
+DisableFormat: true
