@@ -5,16 +5,20 @@
     overrides = read_overrides(cat, lua) # workspace -> {setting name -> value}
     binds = read_binds(cat, lua)         # Bind target Lua -> [Bind]
 
-write() gives the header, then hl.config guarded by
-`if hl.plugin.threecol ~= nil`, holding the values that differ from the
-Catalogue default, plus those in `always`: the settings the user's own files
-also set, so Save overrides them even back to the default. Then one
+write() gives the header, then pcall(hl.config, {...}) holding the values
+that differ from the Catalogue default, plus those in `always`: the settings
+the user's own files also set, so Save overrides them even back to the
+default. The pcall keeps a Lua error in that call from stopping the rest of
+the file. It doesn't hide threecol being missing: Hyprland 0.57.2's
+hl.config doesn't raise on a plugin.threecol key it doesn't know, it lists
+"unknown config key" in its config errors and goes on (checked live). threecol
+registers nothing under hl.plugin, so there is no Lua test for it. Then one
 hl.workspace_rule per workspace with overrides: the user's exact workspace
 string and layout_opts, nothing else, so Hyprland merges it field by field
 with the user's own rule for that string. A workspace with no overrides is
 left out. Then the binds: each combo as hl.unbind(key) and then
 hl.bind(key, <target Lua>, opts), so it replaces any earlier bind on that
-key, in Catalogue order and outside the guard: they are Hyprland's own
+key, in Catalogue order and outside the pcall: they are Hyprland's own
 dispatchers and hl.dsp.layout messages, which load without threecol. read(),
 read_overrides() and read_binds() understand the file write() makes; a line
 they don't own is ignored.
@@ -70,19 +74,17 @@ def _write_config(cat: Catalogue, values: dict, overrides: dict | None, always) 
     body = list(flat)
     for table, lines in nested.items():
         body += [f"{table} = {{", *(_INDENT + line for line in lines), "},"]
-    inner = _INDENT * 4
+    inner = _INDENT * 3
     return "\n".join([
         HEADER,
         "",
-        "if hl.plugin.threecol ~= nil then",
-        _INDENT + "hl.config({",
-        _INDENT * 2 + "plugin = {",
-        _INDENT * 3 + "threecol = {",
+        "pcall(hl.config, {",
+        _INDENT + "plugin = {",
+        _INDENT * 2 + "threecol = {",
         *(inner + line for line in body),
-        _INDENT * 3 + "},",
         _INDENT * 2 + "},",
-        _INDENT + "})",
-        "end",
+        _INDENT + "},",
+        "})",
         "",
         *_workspace_rules(cat, overrides or {}),
     ])
