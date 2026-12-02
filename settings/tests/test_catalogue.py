@@ -94,3 +94,77 @@ def test_an_unknown_group_is_an_error(tmp_path):
 def test_a_duplicate_name_is_an_error(tmp_path):
     with pytest.raises(CatalogueError, match=r"left_width: listed twice"):
         load(tmp_path, GROUPS + LEFT_WIDTH + LEFT_WIDTH)
+
+
+def test_a_missing_field_is_an_error(tmp_path):
+    with pytest.raises(CatalogueError, match=r"left_width: no 'label'"):
+        load(tmp_path, GROUPS + LEFT_WIDTH.replace('label = "Left width"', ""))
+
+
+BINDS_FOCUS = """
+[[setting]]
+name = "binds.focus"
+kind = "bool"
+default = true
+per_workspace = false
+group = "Looping"
+label = "threecol focus"
+description = "Direction focus walks the Chain."
+gif = ""
+"""
+
+FOCUS = """
+[[dispatcher]]
+name = "focus_sideways"
+readme = 'hl.dsp.focus({ direction = "left" })'
+group = "Looping"
+switch = "binds.focus"
+label = "Focus left or right"
+description = "One step along the Chain."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.focus({ direction = "left" })'
+label = "Focus left"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.drag()'
+label = "Drag"
+options = { mouse = true }
+"""
+
+
+def test_loads_a_dispatcher_with_its_bind_targets(tmp_path):
+    cat = load(tmp_path, GROUPS + BINDS_FOCUS + FOCUS)
+
+    (dispatcher,) = cat.dispatchers
+    assert dispatcher.name == "focus_sideways"
+    assert dispatcher.readme == 'hl.dsp.focus({ direction = "left" })'
+    assert dispatcher.group == "Looping"
+    assert dispatcher.switch == "binds.focus"
+    assert dispatcher.wrap == ""
+    assert dispatcher.label == "Focus left or right"
+    assert dispatcher.description == "One step along the Chain."
+    assert dispatcher.gif == ""
+    assert [t.lua for t in dispatcher.targets] == ['hl.dsp.focus({ direction = "left" })', "hl.dsp.window.drag()"]
+    assert [t.label for t in dispatcher.targets] == ["Focus left", "Drag"]
+    assert [t.options for t in dispatcher.targets] == [{}, {"mouse": True}]
+
+
+@pytest.mark.parametrize(
+    "old, new, error",
+    [
+        ('switch = "binds.focus"', 'switch = "binds.nothing"', r"focus_sideways: unknown setting 'binds.nothing'"),
+        ('group = "Looping"\nswitch', 'group = "Widths"\nswitch', r"focus_sideways: unknown group 'Widths'"),
+        ("{ mouse = true }", "{ sticky = true }", r"focus_sideways: unknown bind option 'sticky'"),
+        ('label = "Drag"', "", r"focus_sideways: a Bind target has no 'label'"),
+    ],
+)
+def test_a_bad_dispatcher_is_an_error(tmp_path, old, new, error):
+    with pytest.raises(CatalogueError, match=error):
+        load(tmp_path, GROUPS + BINDS_FOCUS + FOCUS.replace(old, new))
+
+
+def test_a_duplicate_dispatcher_is_an_error(tmp_path):
+    with pytest.raises(CatalogueError, match=r"focus_sideways: listed twice"):
+        load(tmp_path, GROUPS + BINDS_FOCUS + FOCUS + FOCUS)
