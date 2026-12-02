@@ -1,5 +1,5 @@
 """GIF 2, in the README's Settings section: every setting the tour doesn't
-show, one at a time, with live value labels. Writes settings.pkl."""
+show, one at a time, with live value labels."""
 import timeline as tl
 from model import MIN_MASTER, MIN_ROW, MIN_WIDTH, STEP, WS
 from timeline import (Space, at_frac, caption, cursor, cursor_alpha, dnd, fade_out, fill, hide_tags, hold, key,
@@ -170,4 +170,4 @@ fill(spaces["5"], (41, 42, 43, 44), 0.45)
 hold(1.5)
 
 fade_out("5")
-tl.save("settings.pkl")
+tl.save()

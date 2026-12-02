@@ -158,3 +158,19 @@ Left for the author:
 A second launch needs `hyprctl dispatch` for the focus. With GTK's `present()` alone, Hyprland only marked the window urgent (`urgent>>` on socket2, focus stayed on T1): it focuses on an xdg-activation request only with `misc:focus_on_activate` and a token from a recent input event (`src/protocols/XDGActivation.cpp`, `CWindow::activate` in `src/desktop/view/window/Window.cpp`). So the app also focuses its window by pid (`settings/hypr.py`).
 
 Not checked live: the text inside the **Settings file** dialog, which GTK doesn't expose over AT-SPI; it is `settings_file.write()`, covered by `settings/tests/test_settings_file.py`. The look of the window wasn't checked from here: a screenshot needs the nested window on screen in the outer session.
+
+## #117: the GIF in the inspector (2026-12-02)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from the #117 branch (`ticket/117`), run as `python3 settings/app.py --config nest/s117/hyprland.lua`.
+- Run with [`live117.py`](live117.py), read over AT-SPI; no key is pressed and the mouse doesn't move.
+
+**Result: 3 of 3 pass.**
+
+| Check | Seen | Result |
+|---|---|---|
+| `gif_in_inspector` | At start (`left_width` selected) one image, "Left width: animation", spans the inspector's width at 800:225 | PASS |
+| `empty_gif_field` | `gif_view` gives the "No GIF yet" placeholder for an empty field and for a missing file | PASS |
+| `gif_plays` | `GifPicture` alone in a nested window shows at least 30 frames in 2 s, then none in 1.5 s once hidden | PASS |
+
+AT-SPI can't activate a list row, so `empty_gif_field` checks `gif_view` itself rather than selecting an entry with no GIF; the inspector passes the selected entry's field to it unchanged. The look of the GIF in the window wasn't checked from here: a screenshot needs the nested window on screen in the outer session.
