@@ -198,7 +198,7 @@ The look of the warnings in the window wasn't checked from here: a screenshot ne
 - The app from the #111 branch (on `bec9ddd`), run as `python3 settings/app.py --config nest/s111/hyprland.lua`. The nested instance runs that small user config, then the Settings file.
 - Run with [`live111.py`](live111.py), over AT-SPI. `live105.py` (6/6) and `live106.py` (4/4) still pass.
 
-**Result: 3 of 3 pass.**
+**Result: 3 of 3 pass on `bec9ddd`.** After merging #107, #108 and #117 (`27e7637`), `reimport` and `real_config` still pass. `first_start` fails only on reading the Couldn't import dialog: the dialog opens, but none of its content reaches AT-SPI, not even its title. The **Settings file** preview dialog, which this merge didn't touch, shows the same, so the cause is in the merged app's accessibility tree, not in the import. The rest of `first_start` passes. Not yet resolved.
 
 | Check | Seen | Result |
 |---|---|---|

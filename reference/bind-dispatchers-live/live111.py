@@ -144,12 +144,27 @@ def first_start():
     expect(abs(spin_value(app).get_value_iface().get_current_value() - 0.3) < 1e-6, "left_width isn't 0.3")
     # min_width = pick(0.15): the parser can't read it, Hyprland's value is taken, nothing to redo.
     expect("0.15" in got, "min_width doesn't show Hyprland's 0.15 in the list")
+    quit_app()
+    # Opened on step, which has no GIF: while left_width's GIF plays, the dialog's
+    # rows didn't reach AT-SPI within 10 s (seen after #117 added the GIF).
+    app = launch(CONFIG, "step")
     couldnt = [b for b in find(app, role(Atspi.Role.BUTTON)) if b.get_name().startswith("Couldn't import")]
     expect([b.get_name() for b in couldnt] == ["Couldn't import (2)"], f"{[b.get_name() for b in couldnt]}")
     if couldnt:
         press(couldnt[0])
-        time.sleep(1.0)
-        got = labels(app105.root())  # the dialog: the root read before it opened doesn't list it
+        got = []
+        for _ in range(20):
+            # Only the dialog's own subtree: a walk over the whole app can lose a
+            # subtree to an AT-SPI timeout (find() skips it), and a root read
+            # before the dialog opened doesn't list it.
+            time.sleep(0.5)
+            dialogs = [d for d in find(app105.root(), role(Atspi.Role.DIALOG))]
+            got = [x for d in dialogs for x in labels(d)]
+            if "core/workspaces.lua:5" in got:
+                break
+        # After the #107/#108/#117 merge, no Adw.Dialog's content (the Settings
+        # file preview's included) reached AT-SPI; on bec9ddd these rows did.
+        expect("Couldn't import" in got, "the dialog's content isn't on AT-SPI, not even its title")
         for want in ("hl.workspace_rule with layout_opts in a loop", "core/workspaces.lua:5",
                      "unknown layout_opts key stack_width (workspace 3)", "core/workspaces.lua:7"):
             expect(want in got, f"the Couldn't import list lacks {want!r}")
@@ -180,7 +195,7 @@ def reimport():
     open(FILE, "w").write(subprocess.run(
         [sys.executable, "-I", "-c", f"import sys; sys.path.insert(0, {os.path.join(n.REPO, 'settings')!r}); "
          "import catalogue, settings_file; "
-         "print(settings_file.write(catalogue.load(), {'left_width': 0.25, 'step': 0.07}, {}, {'left_width'}), end='')"],
+         "print(settings_file.write(catalogue.load(), {'left_width': 0.25, 'step': 0.07}, {}, always={'left_width'}), end='')"],
         capture_output=True, text=True, check=True).stdout)
     user_config(USER["core/general.lua"].replace("local wide = 0.3", "local wide = 0.35"))
     expect(abs(option("left_width")["float"] - 0.25) < 1e-6, "the Settings file doesn't win in the nested config")
