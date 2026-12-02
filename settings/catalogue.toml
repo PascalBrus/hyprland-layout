@@ -61,7 +61,7 @@ per_workspace = true
 group = "Shape"
 label = "Left Row limit"
 description = "The most windows the Left zone holds, one per Row. 0 removes the Left zone; Unlimited makes it a Stack."
-gif = ""
+gif = "gifs/out/rows.gif"
 
 [[setting]]
 name = "right_rows"
@@ -72,7 +72,7 @@ per_workspace = true
 group = "Shape"
 label = "Right Row limit"
 description = "The most windows the Right zone holds, one per Row. 0 removes the Right zone; Unlimited makes it a Stack."
-gif = ""
+gif = "gifs/out/rows.gif"
 
 [[setting]]
 name = "fill_first"
@@ -82,7 +82,7 @@ per_workspace = true
 group = "Shape"
 label = "Fill first"
 description = "The side new windows go to after Master, before the other side."
-gif = ""
+gif = "gifs/out/fill_first.gif"
 
 [[setting]]
 name = "centre_master"
@@ -92,7 +92,7 @@ per_workspace = true
 group = "Shape"
 label = "Centred Master"
 description = "Keeps Master in the middle: every sideways resize moves both Dividers, equal and opposite. Needs both side zones and equal widths."
-gif = ""
+gif = "gifs/out/centre_master.gif"
 
 # ── Limits & resizing ────────────────────────────────────────────────────
 
@@ -105,7 +105,7 @@ per_workspace = false
 group = "Limits & resizing"
 label = "Smallest side width"
 description = "Resizing never makes the Left or Right zone narrower than this."
-gif = ""
+gif = "gifs/out/min_width.gif"
 
 [[setting]]
 name = "min_master_width"
@@ -116,7 +116,7 @@ per_workspace = false
 group = "Limits & resizing"
 label = "Smallest Master width"
 description = "Resizing never makes Master narrower than this. Side widths that would squeeze it shrink to fit."
-gif = ""
+gif = "gifs/out/min_master_width.gif"
 
 [[setting]]
 name = "min_row_height"
@@ -127,7 +127,7 @@ per_workspace = false
 group = "Limits & resizing"
 label = "Smallest Row height"
 description = "No Row in the Left or Right zone gets shorter than this. It also caps both Row limits."
-gif = ""
+gif = "gifs/out/min_row_height.gif"
 
 [[setting]]
 name = "step"
@@ -138,7 +138,7 @@ per_workspace = false
 group = "Limits & resizing"
 label = "Resize step"
 description = "How far one Step resize key press moves a Divider or a Row edge."
-gif = ""
+gif = "gifs/out/step.gif"
 
 [[setting]]
 name = "persist"
@@ -148,7 +148,7 @@ per_workspace = false
 group = "Limits & resizing"
 label = "Keep Divider positions"
 description = "Saves where you moved the Dividers, so they survive a reload or a reboot."
-gif = ""
+gif = "gifs/out/persist.gif"
 
 # ── Looping ──────────────────────────────────────────────────────────────
 

@@ -48,3 +48,59 @@ def test_option_value_reads_getoption_replies():
     assert option_value({"option": "plugin:threecol:fill_first", "str": "left", "set": False}) == "left"
     assert option_value({"option": "plugin:threecol:wrap.focus", "bool": False, "set": True}) is False
     assert option_value(None) is None  # "no such option" isn't JSON: the build lacks it
+
+
+# ── Record mode ──────────────────────────────────────────────────────────
+
+from hypr import KeyGrab  # noqa: E402
+
+
+def _bind(flags, modmask, key, keycode=0):
+    """One bind as `hyprctl binds` (Hyprland 0.57.2) prints it. Its -j form
+    leaves out dont_inhibit, so the flags come from the text form."""
+    return (f"bind\n\tflags: {flags}\n\tmodmask: {modmask}\n\tsubmap: \n\tkey: {key}\n"
+            f"\tkeycode: {keycode}\n\tcatchall: false\n\tdescription: \n"
+            "\tdispatcher: HL.Dispatcher(exec_cmd)\n\targ: 10\n\n")
+
+
+BINDS = "".join([
+    _bind("", 64, "Return"),
+    _bind("locked, dont_inhibit", 72, "l"),
+    _bind("dont_inhibit, mouse", 64, "mouse:274"),
+    _bind("dont_inhibit", 5, "code:43", keycode=43),
+    _bind("repeat", 65, "XF86AudioRaiseVolume"),
+    _bind("dont_inhibit", 72, "L"),  # the same combo again
+])
+
+GRABBING = {"option": "binds:disable_keybind_grabbing", "bool": False, "set": False}
+NO_RULE = {"no_shortcuts_inhibit": False}
+
+
+def test_dont_inhibit_binds_are_reserved_in_the_one_spelling():
+    grab = KeyGrab.from_hyprctl(BINDS, GRABBING, NO_RULE)
+
+    assert grab.reserved == ["SUPER + ALT + L", "SUPER + mouse:274", "CTRL + SHIFT + code:43"]
+
+
+def test_record_works_when_nothing_turns_the_inhibitor_off():
+    assert KeyGrab.from_hyprctl(BINDS, GRABBING, NO_RULE).blocked is None
+
+
+def test_disable_keybind_grabbing_blocks_record():
+    on = {**GRABBING, "bool": True, "set": True}
+
+    blocked = KeyGrab.from_hyprctl(BINDS, on, NO_RULE).blocked
+
+    assert "binds.disable_keybind_grabbing" in blocked
+
+
+def test_a_no_shortcuts_inhibit_rule_on_the_app_blocks_record():
+    blocked = KeyGrab.from_hyprctl(BINDS, GRABBING, {"no_shortcuts_inhibit": True}).blocked
+
+    assert "no_shortcuts_inhibit" in blocked
+
+
+def test_outside_hyprland_nothing_is_reserved_or_blocked():
+    grab = KeyGrab.from_hyprctl(None, None, None)
+
+    assert grab.reserved == [] and grab.blocked is None
