@@ -116,22 +116,24 @@ def test_doubles_from_before_import_are_flagged_not_changed(tmp_path):
     m = Model(CAT, {})
 
     m.take(got.values, got.overrides, got.binds, got.unbind)
-    outside = clashes.outside([], own=[], files=got.found_binds)
+    at = clashes.settle(clashes.outside([], own=[], files=got.found_binds), got.found_binds, m.unbind())
 
     assert m.binds() == {FOCUS_LEFT: [Bind("SUPER + J")], FOCUS_DOWN: [Bind("SUPER + J"), Bind("SUPER + K")]}
-    assert clashes.doubles(m.binds(), outside, m.label) == {
+    kitty = Other('hl.dsp.exec_cmd("kitty")', "hyprland.lua:4", "SUPER + K")
+    mine = Other(FOCUS_DOWN, "hyprland.lua:3", "SUPER + K", by_hand=True, target=FOCUS_DOWN)
+    assert clashes.doubles(m.binds(), at.others, m.label) == {
         (FOCUS_LEFT, "SUPER + J"): [Other("Focus down")],
         (FOCUS_DOWN, "SUPER + J"): [Other("Focus left")],
-        (FOCUS_DOWN, "SUPER + K"): [Other('hl.dsp.exec_cmd("kitty")', "hyprland.lua:4", "SUPER + K")],
+        (FOCUS_DOWN, "SUPER + K"): [kitty, mine],
     }
-    # Both binds on SUPER + J stay, and kitty keeps SUPER + K.
-    keep_bound, keep_keys = clashes.kept(outside)
-    assert write(CAT, m.values(), binds=m.binds(), unbind=m.unbind(), keep_bound=keep_bound,
-                 keep_keys=keep_keys).endswith("""
+    # Both binds on SUPER + J stay. kitty keeps SUPER + K, so the user's own
+    # Focus down on it stays too, and the app leaves the combo to it.
+    assert write(CAT, m.values(), binds=m.binds(), unbind=m.unbind(), keep_bound=at.keep_bound,
+                 keep_keys=at.keep_keys, theirs=at.theirs).endswith("""
 hl.unbind("SUPER + J") -- found by import
 -- hl.unbind("SUPER + K") -- found by import; kept: a bind outside the app uses it
 hl.unbind("SUPER + J")
 hl.bind("SUPER + J", hl.dsp.focus({ direction = "left" }))
 hl.bind("SUPER + J", hl.dsp.focus({ direction = "down" }))
-hl.bind("SUPER + K", hl.dsp.focus({ direction = "down" }))
+-- hl.bind("SUPER + K", hl.dsp.focus({ direction = "down" })) -- your own bind makes it; Save can't remove that
 """)

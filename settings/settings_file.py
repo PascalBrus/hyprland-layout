@@ -7,6 +7,7 @@
     binds = read_binds(cat, lua)         # Bind target Lua -> [Bind]
     keys = read_unbinds(lua)             # the keys import found, unbound in the user's spelling
     keys = read_unbound(lua)             # every key it unbinds when Hyprland loads it
+    keys = read_bound(lua)               # and binds
 
 write() gives the header, then pcall(hl.config, {...}) holding the values
 that differ from the Catalogue default, plus those in `always`: the settings
@@ -44,17 +45,21 @@ _INDENT = "    "
 
 
 def write(cat: Catalogue, values: dict, overrides: dict | None = None, binds: dict | None = None,
-          always=frozenset(), keep_bound=(), unbind=(), keep_keys=()) -> str:
+          always=frozenset(), keep_bound=(), unbind=(), keep_keys=(), theirs=frozenset()) -> str:
     """unbind: the keys import found for the dispatchers, in the user's spelling.
 
     A key a bind outside the app uses is never unbound: keep_bound holds the
     combos with such a bind whose spelling isn't known (from hyprctl), every
     spelling of them is kept; keep_keys the spellings of those in the
     user's files.
+
+    theirs: (target Lua, combo) pairs a bind in the user's files already
+    makes that Save can't unbind (clashes.stays): the app's own bind is
+    written as a comment, so it doesn't run twice, and reads back.
     """
     kept = _Kept(set(keep_bound), {key_string(k) for k in keep_keys})
     return (_write_config(cat, values, overrides, always)
-            + _write_binds(cat, binds or {}, list(unbind), kept))
+            + _write_binds(cat, binds or {}, list(unbind), kept, set(theirs)))
 
 
 class _Kept:
@@ -72,9 +77,10 @@ class _Kept:
 
 FOUND = " -- found by import"
 KEPT = "; kept: a bind outside the app uses it"
+THEIRS = " -- your own bind makes it; Save can't remove that"
 
 
-def _write_binds(cat: Catalogue, binds: dict, unbind: list, kept: _Kept) -> str:
+def _write_binds(cat: Catalogue, binds: dict, unbind: list, kept: _Kept, theirs: set) -> str:
     lines = []
     for key in unbind:
         if key in kept:
@@ -90,7 +96,8 @@ def _write_binds(cat: Catalogue, binds: dict, unbind: list, kept: _Kept) -> str:
                 if b.combo not in unbound and b.combo not in kept:
                     lines.append(f"hl.unbind({key})")
                     unbound.add(b.combo)
-                lines.append(f"hl.bind({key}, {target.lua}{', ' + opts if opts else ''})")
+                bind = f"hl.bind({key}, {target.lua}{', ' + opts if opts else ''})"
+                lines.append(f"-- {bind}{THEIRS}" if (target.lua, b.combo) in theirs else bind)
     return "".join("\n" + line for line in lines) + ("\n" if lines else "")
 
 
@@ -250,6 +257,8 @@ def read_binds(cat: Catalogue, text: str) -> dict:
     targets = sorted((t.lua for d in cat.dispatchers for t in d.targets), key=len, reverse=True)
     binds = {}
     for line in text.splitlines():
+        if line.startswith("-- ") and line.endswith(THEIRS):
+            line = line[len("-- "):-len(THEIRS)]
         if not (m := _BIND.match(line)):
             continue
         combo, rest = m[1], m[2]
@@ -280,6 +289,11 @@ _UNBOUND = re.compile(r'hl\.unbind\(("(?:[^"\\]|\\.)*")\)')
 def read_unbound(text: str) -> list[str]:
     """Every key the file unbinds when Hyprland loads it (not the kept ones, which are comments)."""
     return [_unlua_string(m[1]) for line in text.splitlines() if (m := _UNBOUND.match(line))]
+
+
+def read_bound(text: str) -> list[str]:
+    """Every key the file binds when Hyprland loads it, once per bind (not the commented-out ones)."""
+    return [m[1] for line in text.splitlines() if (m := _BIND.match(line))]
 
 
 def _read_options(body: str) -> dict | None:

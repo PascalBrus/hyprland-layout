@@ -5,7 +5,7 @@ import pytest
 
 from catalogue import load
 from keys import Bind
-from settings_file import read, read_binds, read_overrides, read_unbinds, read_unbound, write
+from settings_file import read, read_binds, read_overrides, read_bound, read_unbinds, read_unbound, write
 
 CAT = load()
 
@@ -258,6 +258,26 @@ def test_the_keys_import_found_read_back_kept_or_not():
     assert read_unbinds(write(CAT, {})) == []
     # What the file unbinds when Hyprland loads it: the kept key is a comment.
     assert read_unbound(lua) == ["MOD4 + H", "SUPER + H"]
+
+
+SWAP_NEXT = 'hl.dsp.layout("swapnext")'
+
+
+def test_a_combo_the_users_own_bind_already_makes_and_save_cant_remove_is_left_to_it():
+    # theirs: (target, combo) pairs a bind in the user's files makes that
+    # Save can't unbind (clashes.stays): writing the app's too would run it twice.
+    binds = {FOCUS_LEFT: [Bind("SUPER + H")], SWAP_NEXT: [Bind("SUPER + P", {"locked": True})]}
+    lua = write(CAT, {}, binds=binds, unbind=["SUPER + P"], keep_keys={"SUPER + P"},
+                theirs={(SWAP_NEXT, "SUPER + P")})
+
+    assert lua == CONFIG_EMPTY + """
+-- hl.unbind("SUPER + P") -- found by import; kept: a bind outside the app uses it
+hl.unbind("SUPER + H")
+hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))
+-- hl.bind("SUPER + P", hl.dsp.layout("swapnext"), { locked = true }) -- your own bind makes it; Save can't remove that
+"""
+    assert read_binds(CAT, lua) == binds
+    assert read_bound(lua) == ["SUPER + H"]  # what Hyprland binds when it loads the file
 
 
 def test_a_combo_on_two_targets_is_unbound_once_so_both_binds_stay():

@@ -227,9 +227,9 @@ def test_a_hand_written_bind_save_cant_remove_must_be_removed_by_hand():
     left = stays(files, unbind=["MOD4 + J", "SUPER + K"], keep_bound=set(), keep_keys={"SUPER + K"})
 
     assert left == {
-        "SUPER + H": [Other(FOCUS_LEFT, "binds.lua:2", "MOD4 + H", by_hand=True)],
-        "SUPER + SHIFT + L": [Other(WIDER, "binds.lua:3", "SHIFT + SUPER + L", by_hand=True)],
-        "SUPER + K": [Other(FOCUS_DOWN, "binds.lua:5", "SUPER + K", by_hand=True)],
+        "SUPER + H": [Other(FOCUS_LEFT, "binds.lua:2", "MOD4 + H", by_hand=True, target=FOCUS_LEFT)],
+        "SUPER + SHIFT + L": [Other(WIDER, "binds.lua:3", "SHIFT + SUPER + L", by_hand=True, target=WIDER)],
+        "SUPER + K": [Other(FOCUS_DOWN, "binds.lua:5", "SUPER + K", by_hand=True, target=FOCUS_DOWN)],
     }
 
 
@@ -241,3 +241,15 @@ def test_the_louder_warning_says_both_run_and_to_remove_it_by_hand():
                     Other('hl.dsp.exec_cmd("kitty")', "hyprland.lua:4", "SUPER + X")]) == (
         'Also bound to a Lua function (binds.lua:6) and to hl.dsp.exec_cmd("kitty") (hyprland.lua:4);'
         " Save can't remove a Lua function, so all run: remove it by hand")
+
+
+def test_a_bind_save_cant_remove_that_runs_the_chips_own_target_runs_instead_of_the_apps():
+    # The Settings file leaves that combo to the user's bind (settings_file.write's theirs): nothing runs twice.
+    mod4 = Other(FOCUS_LEFT, "binds.lua:2", "MOD4 + H", by_hand=True, target=FOCUS_LEFT)
+
+    assert warning([mod4], target=FOCUS_LEFT) == (
+        'Also bound to hl.dsp.focus({ direction = "left" }) as MOD4 + H (binds.lua:2); Save can\'t remove it,'
+        " so it runs instead of this one: remove it by hand")
+    assert warning([mod4, Other("exec_cmd")], target=FOCUS_LEFT) == (
+        'Also bound to hl.dsp.focus({ direction = "left" }) as MOD4 + H (binds.lua:2) and to exec_cmd;'
+        ' Save can\'t remove hl.dsp.focus({ direction = "left" }), so both run: remove it by hand')

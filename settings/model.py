@@ -161,7 +161,7 @@ class Model:
         return {lua: list(b) for lua, b in self._combos.items()}
 
     def saved_combos(self) -> list[str]:
-        """The combos the saved Settings file binds, once per bind: the `own` of clashes.outside."""
+        """The combos the saved Settings file holds, once per bind."""
         return [b.combo for binds in self._saved_combos.values() for b in binds]
 
     def unbind(self) -> list[str]:
