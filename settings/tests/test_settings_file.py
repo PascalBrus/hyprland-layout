@@ -5,7 +5,7 @@ import pytest
 
 from catalogue import load
 from keys import Bind
-from settings_file import read, read_binds, write
+from settings_file import read, read_binds, read_overrides, write
 
 CAT = load()
 
@@ -72,13 +72,9 @@ def test_read_ignores_lines_it_doesnt_own():
     assert read(CAT, lua) == {"step": 0.07}
 
 
-FOCUS_LEFT = 'hl.dsp.focus({ direction = "left" })'
-FOCUS_RIGHT = 'hl.dsp.focus({ direction = "right" })'
-RESET = 'hl.dsp.layout("reset")'
-WIDER = 'hl.dsp.layout("resize wider")'
-DRAG = "hl.dsp.window.drag()"
+# ---- workspace rules ----
 
-NO_SETTINGS = HEADER + """
+GUARDED_EMPTY = HEADER + """
 if hl.plugin.threecol ~= nil then
     hl.config({
         plugin = {
@@ -90,14 +86,95 @@ end
 """
 
 
-def test_binds_come_after_hl_config_each_unbound_first_in_catalogue_order():
+def test_writes_one_workspace_rule_per_workspace_after_the_config():
     lua = write(CAT, {}, {
+        "2": {"fill_first": "right", "left_rows": "unlimited", "right_rows": 1},
+        "name:web": {"centre_master": False, "left_width": 0.3},
+    })
+
+    assert lua == GUARDED_EMPTY + """
+hl.workspace_rule({
+    workspace = "2",
+    layout_opts = {
+        left_rows = "unlimited",
+        right_rows = 1,
+        fill_first = "right",
+    },
+})
+
+hl.workspace_rule({
+    workspace = "name:web",
+    layout_opts = {
+        left_width = 0.3,
+        centre_master = false,
+    },
+})
+"""
+
+
+def test_a_workspace_rule_keeps_the_exact_workspace_string():
+    lua = write(CAT, {}, {' r[1-3] w"x\\y': {"left_rows": 0}})
+
+    assert '    workspace = " r[1-3] w\\"x\\\\y",\n' in lua
+
+
+def test_a_workspace_with_no_overrides_left_is_dropped():
+    assert write(CAT, {}, {"3": {}}) == GUARDED_EMPTY
+
+
+def test_an_override_equal_to_the_default_is_still_written():
+    assert "        left_width = 0.25,\n" in write(CAT, {}, {"4": {"left_width": 0.25}})
+
+
+def test_overrides_read_back_from_the_file():
+    overrides = {
+        "2": {"fill_first": "right", "left_rows": "unlimited", "right_rows": 1},
+        'name:a "b"\\c': {"centre_master": False, "left_width": 0.3, "right_width": 0.25},
+        "special:scratch": {"left_rows": 0},
+    }
+    lua = write(CAT, {"step": 0.07, "left_width": 0.4}, overrides)
+
+    assert read_overrides(CAT, lua) == overrides
+    assert read(CAT, lua) == {"step": 0.07, "left_width": 0.4}
+
+
+def test_reading_overrides_keeps_the_workspace_order():
+    lua = write(CAT, {}, {"9": {"left_rows": 2}, "1": {"left_rows": 3}})
+
+    assert list(read_overrides(CAT, lua)) == ["9", "1"]
+
+
+def test_read_overrides_skips_keys_and_values_it_doesnt_own():
+    lua = write(CAT, {}, {"2": {"left_rows": 2}}).replace(
+        "left_rows = 2,", 'left_rows = 2,\n        min_width = 0.2,\n        fill_first = "up",\n        bogus = 1,')
+
+    assert read_overrides(CAT, lua) == {"2": {"left_rows": 2}}
+
+
+@pytest.mark.skipif(shutil.which("luac") is None, reason="needs luac")
+def test_the_file_with_workspace_rules_is_valid_lua(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    path.write_text(write(CAT, EVERY_SETTING_CHANGED, {'a"\\b': {"left_rows": 0, "centre_master": True}}))
+
+    subprocess.run(["luac", "-p", str(path)], check=True)
+
+
+# ---- binds ----
+
+FOCUS_LEFT = 'hl.dsp.focus({ direction = "left" })'
+FOCUS_RIGHT = 'hl.dsp.focus({ direction = "right" })'
+RESET = 'hl.dsp.layout("reset")'
+WIDER = 'hl.dsp.layout("resize wider")'
+DRAG = "hl.dsp.window.drag()"
+
+def test_binds_come_after_hl_config_each_unbound_first_in_catalogue_order():
+    lua = write(CAT, {}, binds={
         RESET: [Bind("SUPER + R")],
         FOCUS_RIGHT: [Bind("SUPER + L")],
         FOCUS_LEFT: [Bind("SUPER + H"), Bind("SUPER + Left")],
     })
 
-    assert lua == NO_SETTINGS + """
+    assert lua == GUARDED_EMPTY + """
 hl.unbind("SUPER + H")
 hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))
 hl.unbind("SUPER + Left")
@@ -110,7 +187,7 @@ hl.bind("SUPER + R", hl.dsp.layout("reset"))
 
 
 def test_bind_options_mouse_targets_and_kept_options():
-    lua = write(CAT, {}, {
+    lua = write(CAT, {}, binds={
         WIDER: [Bind("SUPER + ALT + L", {"repeating": True}),
                 Bind("SUPER + ALT + Right", {"repeating": False, "locked": True, "release": True,
                                              "non_consuming": True, "description": 'Say "wider"\\now'})],
@@ -118,7 +195,7 @@ def test_bind_options_mouse_targets_and_kept_options():
         RESET: [Bind("SUPER + R", {"transparent": True, "long_press": False, "description": ""})],
     })
 
-    assert lua == NO_SETTINGS + """
+    assert lua == GUARDED_EMPTY + """
 hl.unbind("SUPER + mouse:272")
 hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), { mouse = true })
 hl.unbind("SUPER + ALT + L")
@@ -144,10 +221,27 @@ EVERY_TARGET_BOUND[WIDER] = [Bind("SUPER + ALT + L", {"repeating": True, "transp
 
 
 def test_binds_and_their_options_read_back():
-    lua = write(CAT, EVERY_SETTING_CHANGED, EVERY_TARGET_BOUND)
+    lua = write(CAT, EVERY_SETTING_CHANGED, {"2": {"left_rows": 0}}, EVERY_TARGET_BOUND)
 
     assert read_binds(CAT, lua) == EVERY_TARGET_BOUND
     assert read(CAT, lua) == EVERY_SETTING_CHANGED
+    assert read_overrides(CAT, lua) == {"2": {"left_rows": 0}}
+
+
+def test_binds_come_after_the_workspace_rules():
+    lua = write(CAT, {}, {"2": {"left_rows": 0}}, {RESET: [Bind("SUPER + R")]})
+
+    assert lua.endswith("""
+hl.workspace_rule({
+    workspace = "2",
+    layout_opts = {
+        left_rows = 0,
+    },
+})
+
+hl.unbind("SUPER + R")
+hl.bind("SUPER + R", hl.dsp.layout("reset"))
+""")
 
 
 def test_no_binds_read_back_as_none():
@@ -157,6 +251,6 @@ def test_no_binds_read_back_as_none():
 @pytest.mark.skipif(shutil.which("luac") is None, reason="needs luac")
 def test_the_file_with_binds_is_valid_lua(tmp_path):
     path = tmp_path / "threecol-settings.lua"
-    path.write_text(write(CAT, EVERY_SETTING_CHANGED, EVERY_TARGET_BOUND))
+    path.write_text(write(CAT, EVERY_SETTING_CHANGED, binds=EVERY_TARGET_BOUND))
 
     subprocess.run(["luac", "-p", str(path)], check=True)

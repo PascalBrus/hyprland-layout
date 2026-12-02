@@ -39,7 +39,7 @@ per_workspace = true
 group = "Shape"
 label = "Left width"
 description = "How wide the Left zone is, as a share of the screen. Master gets what Left and Right leave. With Centred Master on, it must equal the Right width."
-gif = ""
+gif = "gifs/out/widths.gif"
 
 [[setting]]
 name = "right_width"
@@ -50,7 +50,7 @@ per_workspace = true
 group = "Shape"
 label = "Right width"
 description = "How wide the Right zone is, as a share of the screen. Master gets what Left and Right leave. With Centred Master on, it must equal the Left width."
-gif = ""
+gif = "gifs/out/widths.gif"
 
 [[setting]]
 name = "left_rows"

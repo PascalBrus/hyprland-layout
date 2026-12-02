@@ -1,7 +1,7 @@
 """Renders the frame descriptors from a shot script to PNGs (supersampled, then
 downscaled).
 
-Run: python3 render.py tour.pkl frames/"""
+Run from settings/gifs/: python3 render.py shot.pkl frames/"""
 import os
 import pickle
 import sys
@@ -11,13 +11,14 @@ import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
 SS = 2
-PKL = sys.argv[1] if len(sys.argv) > 1 else "tour.pkl"
+PKL = sys.argv[1] if len(sys.argv) > 1 else "shot.pkl"
 OUT_DIR = sys.argv[2] if len(sys.argv) > 2 else "frames"
 DATA = pickle.load(open(PKL, "rb"))
 OUT_W, OUT_H = DATA["out"]
 U = DATA["U"]
 RW, RH = OUT_W * SS, OUT_H * SS
 K = U * SS  # render px per visual unit
+KT = K * DATA.get("text_scale", 1.0)  # captions and value labels: app GIFs draw them larger
 
 MONO = "/usr/share/fonts/TTF/JetBrainsMonoNerdFontMono-Regular.ttf"
 MONO_B = "/usr/share/fonts/TTF/JetBrainsMonoNerdFontMono-Bold.ttf"
@@ -168,6 +169,7 @@ def draw_badge(tile, text):
 
 def draw_tag(canvas, tg):
     """A value label: a small pill centred on `pos`, amber when at a limit."""
+    K = KT
     f = font(MONO_B, round(11 * K))
     text = tg["text"]
     padx, h = round(9 * K), round(22 * K)
@@ -216,6 +218,7 @@ def with_alpha(img, a):
 
 
 def draw_caption(canvas, c):
+    K = KT
     ft = font(SANS_B, round(15 * K))
     fs = font(SANS, round(11.5 * K))
     fc = font(MONO, round(10.5 * K))

@@ -26,6 +26,7 @@ def tree(tmp_path):
     for source in SOURCES:
         (tmp_path / source).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(REPO / source, tmp_path / source)
+    shutil.copytree(REPO / "settings/gifs/out", tmp_path / "settings/gifs/out")
     return tmp_path
 
 
@@ -139,14 +140,18 @@ def test_a_switch_that_differs(tree):
             in drift.problems(tree))
 
 
-LEFT_WIDTH_GIF = ('description = "How wide the Left zone is, as a share of the screen. Master gets what Left and Right '
-                  'leave. With Centred Master on, it must equal the Right width."\ngif = ""')
-RESET_GIF = 'description = "Puts the workspace\'s Dividers back to the settings and makes the Rows equal."\ngif = ""'
+def set_gif(root, entry, gif):
+    """Sets the gif field of the Catalogue entry whose first line is `entry`."""
+    path = root / "settings/catalogue.toml"
+    head, rest = path.read_text().split(entry + "\n", 1)
+    body, tail = rest.split("\ngif = ", 1)
+    tail = tail.split("\n", 1)[1]
+    path.write_text(f"{head}{entry}\n{body}\ngif = \"{gif}\"\n{tail}")
 
 
 def test_a_gif_that_is_filled_in_but_missing(tree):
-    edit(tree, "settings/catalogue.toml", LEFT_WIDTH_GIF, LEFT_WIDTH_GIF.replace('gif = ""', 'gif = "gifs/out/left_width.gif"'))
-    edit(tree, "settings/catalogue.toml", RESET_GIF, RESET_GIF.replace('gif = ""', 'gif = "gifs/out/reset.gif"'))
+    set_gif(tree, 'name = "left_width"', "gifs/out/left_width.gif")
+    set_gif(tree, "readme = 'hl.dsp.layout(\"reset\")'", "gifs/out/reset.gif")
 
     found = drift.problems(tree)
     assert "left_width: its GIF settings/gifs/out/left_width.gif is missing" in found
@@ -154,9 +159,14 @@ def test_a_gif_that_is_filled_in_but_missing(tree):
 
 
 def test_a_gif_that_exists_passes(tree):
-    edit(tree, "settings/catalogue.toml", LEFT_WIDTH_GIF, LEFT_WIDTH_GIF.replace('gif = ""', 'gif = "gifs/out/left_width.gif"'))
-    (tree / "settings/gifs/out").mkdir(parents=True)
-    (tree / "settings/gifs/out/left_width.gif").write_bytes(b"GIF89a")
+    set_gif(tree, 'name = "min_width"', "gifs/out/min_width.gif")
+    (tree / "settings/gifs/out/min_width.gif").write_bytes(b"GIF89a")
+
+    assert drift.problems(tree) == []
+
+
+def test_an_empty_gif_passes(tree):
+    set_gif(tree, 'name = "left_width"', "")
 
     assert drift.problems(tree) == []
 

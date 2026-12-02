@@ -1,19 +1,26 @@
-"""The Settings app's in-memory state: the global values, the combos per
-Bind target, and what is unsaved.
+"""The Settings app's in-memory state: the global values, the per-workspace
+overrides, the combos per Bind target, and what is unsaved.
 
-    m = Model(cat, saved, saved_binds)   # what the Settings file sets
+    m = Model(cat, saved, saved_overrides, saved_binds)  # what the Settings file sets
     m.set("left_width", 0.3)   # ValueError if the setting can't take it
     m.dirty, m.changed(), m.changed_groups()
-    m.revert("left_width")     # back to the saved value
-    m.mark_saved()             # after Save wrote m.values() and m.binds()
+    m.revert("left_width")     # the global value back to the saved one
+    m.mark_saved()             # after Save wrote m.values(), m.overrides() and m.binds()
+
+    m.add_workspace("name:web")              # the user's exact string
+    m.set_override("2", "left_rows", 0)      # ValueError if global only
+    m.override("2", "left_rows")             # 0, or None: follows global
+    m.clear_override("2", "left_rows")       # back to global
+    m.workspaces(), m.overrides(), m.changed_overrides()
 
     m.add_combo(lua, "super + h")          # ComboError if it doesn't parse
     m.remove_combo(lua, 0)
     m.set_option(lua, 0, "locked", True)   # a switch, or the description
-    m.combos(lua), m.binds(), m.keys_text(dispatcher)
+    m.combos(lua), m.binds(), m.keys_text(dispatcher), m.changed_targets()
 
 A value differs from its saved one or it doesn't: changing a value back
-makes it clean again. The same goes for a Bind target's combos.
+makes it clean again; the same goes for a Bind target's combos. A workspace
+stays listed until Save, even with no overrides left; Save drops it.
 """
 
 from catalogue import Catalogue, Dispatcher, valid
@@ -25,10 +32,15 @@ PLACES = 4
 
 
 class Model:
-    def __init__(self, cat: Catalogue, saved: dict, saved_binds: dict | None = None):
+    def __init__(self, cat: Catalogue, saved: dict, saved_overrides: dict | None = None,
+                 saved_binds: dict | None = None):
         self._settings = {s.name: s for s in cat.settings}
         self._saved = {name: _normal(s, saved.get(name, s.default)) for name, s in self._settings.items()}
         self._values = dict(self._saved)
+        self._saved_overrides = {
+            ws: {name: _normal(self._settings[name], v) for name, v in opts.items()}
+            for ws, opts in (saved_overrides or {}).items() if opts}
+        self._overrides = {ws: dict(opts) for ws, opts in self._saved_overrides.items()}
         self._targets = {t.lua: (t, d) for d in cat.dispatchers for t in d.targets}
         self._saved_combos = {lua: tuple(b) for lua, b in (saved_binds or {}).items() if b and lua in self._targets}
         self._combos = dict(self._saved_combos)
@@ -52,9 +64,53 @@ class Model:
     def mark_saved(self) -> None:
         self._saved = dict(self._values)
         self._saved_combos = dict(self._combos)
+        self._overrides = self.overrides()
+        self._saved_overrides = self.overrides()
+
+    # ── per-workspace overrides ──
+
+    def workspaces(self) -> list[str]:
+        return list(self._overrides)
+
+    def add_workspace(self, workspace: str) -> None:
+        if not workspace.strip():
+            raise ValueError("a workspace needs a name or number")
+        self._overrides.setdefault(workspace, {})
+
+    def override(self, workspace: str, name: str):
+        return self._overrides.get(workspace, {}).get(name)
+
+    def set_override(self, workspace: str, name: str, value) -> None:
+        setting = self._settings[name]
+        if not setting.per_workspace:
+            raise ValueError(f"{name} is global only")
+        value = _normal(setting, value)
+        if not valid(setting, value):
+            raise ValueError(f"{name}: {value!r} is not a value it can take")
+        self._overrides.setdefault(workspace, {})[name] = value
+
+    def clear_override(self, workspace: str, name: str) -> None:
+        self._overrides.get(workspace, {}).pop(name, None)
+
+    def overrides(self) -> dict:
+        """Workspace -> its overrides, for the Settings file: no empty workspace."""
+        return {ws: dict(opts) for ws, opts in self._overrides.items() if opts}
+
+    # ── what is unsaved ──
+
+    def changed_globals(self) -> set[str]:
+        return {name for name, value in self._values.items() if value != self._saved[name]}
+
+    def changed_overrides(self) -> set[tuple[str, str]]:
+        out = set()
+        for ws in self._overrides.keys() | self._saved_overrides.keys():
+            now, saved = self._overrides.get(ws, {}), self._saved_overrides.get(ws, {})
+            out |= {(ws, name) for name in now.keys() | saved.keys() if now.get(name) != saved.get(name)}
+        return out
 
     def changed(self) -> set[str]:
-        return {name for name, value in self._values.items() if value != self._saved[name]}
+        """The settings with an unsaved change, globally or on a workspace."""
+        return self.changed_globals() | {name for _ws, name in self.changed_overrides()}
 
     def changed_groups(self) -> set[str]:
         return ({self._settings[name].group for name in self.changed()}

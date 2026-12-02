@@ -149,7 +149,7 @@ def test_options_switch_and_describe_a_combo():
 
 
 def test_mouse_and_kept_options_cant_be_changed():
-    m = Model(CAT, {}, {DRAG: [Bind("SUPER + mouse:272", {"mouse": True, "long_press": True})]})
+    m = Model(CAT, {}, saved_binds={DRAG: [Bind("SUPER + mouse:272", {"mouse": True, "long_press": True})]})
 
     with pytest.raises(ValueError, match="mouse"):
         m.set_option(DRAG, 0, "mouse", False)
@@ -159,7 +159,7 @@ def test_mouse_and_kept_options_cant_be_changed():
 
 
 def test_removing_a_saved_combo_and_adding_it_back_is_clean():
-    m = Model(CAT, {}, {FOCUS_LEFT: [Bind("SUPER + H")]})
+    m = Model(CAT, {}, saved_binds={FOCUS_LEFT: [Bind("SUPER + H")]})
 
     m.remove_combo(FOCUS_LEFT, 0)
     assert m.dirty and m.combos(FOCUS_LEFT) == ()
@@ -196,3 +196,115 @@ def test_a_long_saved_fraction_is_clean_again_after_changing_it_back():
     m.set("left_width", 0.33333)
 
     assert not m.dirty
+
+
+# ---- per-workspace overrides ----
+
+def test_starts_from_the_saved_overrides():
+    m = Model(CAT, {}, {"2": {"left_rows": 0}, "name:web": {"fill_first": "right"}})
+
+    assert m.workspaces() == ["2", "name:web"]
+    assert m.override("2", "left_rows") == 0
+    assert m.override("2", "fill_first") is None  # follows the global value
+    assert not m.dirty
+
+
+def test_an_override_makes_its_setting_and_group_dirty():
+    m = Model(CAT, {})
+
+    m.set_override("3", "left_width", 0.3)
+
+    assert m.dirty
+    assert m.changed() == {"left_width"}
+    assert m.changed_groups() == {"Shape"}
+    assert m.changed_overrides() == {("3", "left_width")}
+    assert m.changed_globals() == set()
+    assert m.overrides() == {"3": {"left_width": 0.3}}
+
+
+def test_an_added_workspace_follows_the_global_values_and_isnt_a_change():
+    m = Model(CAT, {})
+
+    m.add_workspace(" r[1-3] ")
+
+    assert m.workspaces() == [" r[1-3] "]
+    assert m.override(" r[1-3] ", "left_width") is None
+    assert not m.dirty
+    assert m.overrides() == {}
+
+
+def test_back_to_global_clears_just_that_override():
+    m = Model(CAT, {}, {"2": {"left_rows": 0, "fill_first": "right"}, "3": {"left_rows": 2}})
+
+    m.clear_override("2", "left_rows")
+
+    assert m.override("2", "left_rows") is None
+    assert m.overrides() == {"2": {"fill_first": "right"}, "3": {"left_rows": 2}}
+    assert m.changed_overrides() == {("2", "left_rows")}
+    assert m.value("left_rows") == 1
+
+
+def test_clearing_every_override_drops_the_workspace_from_what_save_writes():
+    m = Model(CAT, {}, {"2": {"left_rows": 0}})
+
+    m.clear_override("2", "left_rows")
+
+    assert m.overrides() == {}
+    assert m.dirty
+    assert m.workspaces() == ["2"]  # still listed until Save
+
+
+def test_after_save_an_emptied_workspace_is_gone():
+    m = Model(CAT, {}, {"2": {"left_rows": 0}})
+    m.clear_override("2", "left_rows")
+    m.add_workspace("5")
+
+    m.mark_saved()
+
+    assert m.workspaces() == []
+    assert not m.dirty
+
+
+def test_changing_an_override_back_is_clean_again():
+    m = Model(CAT, {}, {"2": {"left_width": 0.3}})
+
+    m.set_override("2", "left_width", 0.4)
+    m.set_override("2", "left_width", 0.1 + 0.2)
+
+    assert not m.dirty
+
+
+def test_a_global_only_setting_takes_no_override():
+    m = Model(CAT, {})
+
+    with pytest.raises(ValueError, match="global only"):
+        m.set_override("2", "min_width", 0.2)
+    assert not m.dirty
+
+
+def test_an_override_out_of_range_is_rejected():
+    m = Model(CAT, {})
+
+    with pytest.raises(ValueError, match="left_width"):
+        m.set_override("2", "left_width", 1.5)
+    assert m.overrides() == {}
+
+
+def test_an_empty_workspace_string_is_rejected():
+    m = Model(CAT, {})
+
+    with pytest.raises(ValueError):
+        m.add_workspace("")
+    assert m.workspaces() == []
+
+
+def test_reverting_the_global_value_keeps_the_overrides():
+    m = Model(CAT, {})
+    m.set("left_rows", 3)
+    m.set_override("2", "left_rows", 0)
+
+    m.revert("left_rows")
+
+    assert m.value("left_rows") == 1
+    assert m.overrides() == {"2": {"left_rows": 0}}
+    assert m.changed_globals() == set()
