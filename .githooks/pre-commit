@@ -9,6 +9,18 @@ cd "$(git rev-parse --show-toplevel)"
 # Code names in the docs still exist in the code.
 python3 -I .githooks/doc-names.py
 
+# The Settings app's Catalogue agrees with the plugin and the README.
+python3 -I .githooks/catalogue.py
+
+# The Settings app's tests, when the app, its shared cases or the check change.
+if git diff --cached --name-only | grep -qE '^settings/|^tests/resolve_cases\.json$|^\.githooks/catalogue\.py$'; then
+    python3 -c 'import pytest' 2> /dev/null || { echo "pre-commit: pytest is missing; install python-pytest" >&2; exit 1; }
+    python3 -m pytest -q -p no:cacheprovider settings/ > /dev/null || {
+        python3 -m pytest -q -p no:cacheprovider settings/ | tail -30
+        echo "pre-commit: pytest settings/ failed" >&2; exit 1
+    }
+fi
+
 # Staged C++ lines follow .clang-format. Fix them with: git clang-format
 git clang-format --staged --diff -q -- src tests > /dev/null || {
     git clang-format --staged --diff -q -- src tests | head -40

@@ -645,7 +645,7 @@ ctest --test-dir build
 
 The unit tests need GoogleTest. Turn them off with `-DTHREECOL_TESTS=OFF`. `-DTHREECOL_WERROR=ON` makes compiler warnings errors.
 
-Before committing, turn on the pre-commit hook once per clone with `git config core.hooksPath .githooks`. On every commit, it checks that code names in backticks in the docs still exist, that staged C++ lines follow `.clang-format` (fix them with `git clang-format`), that new comment lines fit 80 columns, and that no staged C++ file has two blank lines in a row. When a commit touches code, CMake files or examples, the hook builds in `build-check/` with warnings as errors, runs the unit tests, and checks `examples/*.lua` with `luac -p`.
+Before committing, turn on the pre-commit hook once per clone with `git config core.hooksPath .githooks`. On every commit, it checks that code names in backticks in the docs still exist, that staged C++ lines follow `.clang-format` (fix them with `git clang-format`), that new comment lines fit 80 columns, that no staged C++ file has two blank lines in a row, and that the Settings app's Catalogue (`settings/catalogue.toml`) agrees with the plugin and this README. When a commit touches `settings/`, it also runs `pytest settings/`, which needs `python-pytest`. When a commit touches code, CMake files or examples, the hook builds in `build-check/` with warnings as errors, runs the unit tests, and checks `examples/*.lua` with `luac -p`.
 
 To try a build on your live session, point `hl.plugin.load` at `build/threecol.so` (see [Manual install](#manual-install)).
 

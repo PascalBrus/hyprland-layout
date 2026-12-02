@@ -134,7 +134,39 @@ def problems(root):
 
     readme = (root / "README.md").read_text()
     found += all_settings_problems(settings, readme_table(readme, "All settings"))
+    found += binds_problems(cat.dispatchers, readme)
+    for entry in cat.settings + cat.dispatchers:
+        if entry.gif and not (root / "settings" / entry.gif).is_file():
+            found.append(f"{entry.name}: gif settings/{entry.gif} does not exist")
     return sorted(found)
+
+
+# The README's two Binds tables, by the Catalogue group they fill.
+BINDS_TABLES = {
+    "Hyprland dispatchers": "Hyprland dispatchers threecol changes",
+    "threecol dispatchers": "threecol dispatchers",
+}
+
+
+def binds_problems(dispatchers, readme):
+    """Where the README's Binds tables and the Catalogue's dispatchers differ.
+
+    A row's dispatcher is the first code in its first cell. A row that starts
+    with words, like "Focus after a window closes", is not a dispatcher.
+    """
+    found = []
+    for group, heading in BINDS_TABLES.items():
+        rows = {m.group(1) for row in readme_table(readme, heading) if (m := re.match(r"`([^`]+)`", row[0]))}
+        listed = {d.readme for d in dispatchers if d.group == group}
+        for code in sorted(rows - listed):
+            found.append(f"{code}: in the README's {heading} but not in the Catalogue")
+        for d in dispatchers:
+            if d.group == group and d.readme not in rows:
+                found.append(f"{d.name}: {d.readme} is not in the README's {heading}")
+    for d in dispatchers:
+        if d.group not in BINDS_TABLES:
+            found.append(f"{d.name}: group {d.group!r} has no README Binds table")
+    return found
 
 
 def all_settings_problems(settings, rows):

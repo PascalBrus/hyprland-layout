@@ -120,3 +120,45 @@ def test_a_per_workspace_flag_in_the_catalogue_is_checked_too(tree):
     edit(tree, "settings/catalogue.toml", 'name = "step"\nkind = "fraction"\ndefault = 0.05\nrange = [0.0, 1.0]\nper_workspace = false', 'name = "step"\nkind = "fraction"\ndefault = 0.05\nrange = [0.0, 1.0]\nper_workspace = true')
 
     assert "step: per workspace is True in the Catalogue but False in the README's All settings" in check.problems(tree)
+
+
+def test_a_dispatcher_missing_from_the_catalogue_fails(tree):
+    edit(tree, "README.md", '| `hl.dsp.layout("reset")` |', '| `hl.dsp.layout("reset")` |\n| `hl.dsp.layout("zoom")` | Zooms |')
+
+    assert "hl.dsp.layout(\"zoom\"): in the README's threecol dispatchers but not in the Catalogue" in check.problems(tree)
+
+
+def test_a_dispatcher_missing_from_the_readme_fails(tree):
+    edit(tree, "README.md", "| `hl.dsp.window.drag()`, as a mouse bind |", "| Dragging, as a mouse bind |")
+
+    assert "drag: hl.dsp.window.drag() is not in the README's Hyprland dispatchers threecol changes" in check.problems(tree)
+
+
+def test_a_dispatcher_in_the_other_table_fails(tree):
+    edit(tree, "settings/catalogue.toml", 'readme = \'hl.dsp.layout("reset")\'\ngroup = "threecol dispatchers"', 'readme = \'hl.dsp.layout("reset")\'\ngroup = "Hyprland dispatchers"')
+
+    found = check.problems(tree)
+
+    assert "reset: hl.dsp.layout(\"reset\") is not in the README's Hyprland dispatchers threecol changes" in found
+
+
+def test_a_settings_group_for_a_dispatcher_fails(tree):
+    edit(tree, "settings/catalogue.toml", 'readme = \'hl.dsp.layout("reset")\'\ngroup = "threecol dispatchers"', 'readme = \'hl.dsp.layout("reset")\'\ngroup = "Shape"')
+
+    assert "reset: group 'Shape' has no README Binds table" in check.problems(tree)
+
+
+def test_a_gif_that_is_filled_in_but_missing_fails(tree):
+    edit(tree, "settings/catalogue.toml", 'label = "Fill first"\ndescription = "The side new windows go to after Master, before the other side."\ngif = ""', 'label = "Fill first"\ndescription = "The side new windows go to after Master, before the other side."\ngif = "gifs/out/fill_first.gif"')
+
+    assert "fill_first: gif settings/gifs/out/fill_first.gif does not exist" in check.problems(tree)
+
+    (tree / "settings/gifs/out").mkdir(parents=True)
+    (tree / "settings/gifs/out/fill_first.gif").write_bytes(b"GIF89a")
+    assert check.problems(tree) == []
+
+
+def test_a_dispatcher_gif_is_checked_too(tree):
+    edit(tree, "settings/catalogue.toml", 'label = "Reset sizes"\ndescription = "Puts the workspace\'s Dividers back to the settings and makes the Rows equal."\ngif = ""', 'label = "Reset sizes"\ndescription = "Puts the workspace\'s Dividers back to the settings and makes the Rows equal."\ngif = "gifs/out/reset.gif"')
+
+    assert "reset: gif settings/gifs/out/reset.gif does not exist" in check.problems(tree)
