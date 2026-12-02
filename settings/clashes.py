@@ -70,14 +70,18 @@ _MASKS = (("SUPER", 64), ("CTRL", 4), ("ALT", 8), ("SHIFT", 1), ("CAPS", 2), ("M
           ("MOD5", 128))
 
 
-def live_combo(entry: dict) -> str:
-    """A `hyprctl binds -j` entry's combo, in the one spelling keys.parse gives."""
-    key = entry.get("key") or f"code:{entry.get('keycode', 0)}"
-    text = " + ".join([*(name for name, bit in _MASKS if entry.get("modmask", 0) & bit), key])
+def live_combo(entry: dict) -> str | None:
+    """A bind's combo as Hyprland reports it, in the one spelling keys.parse gives, or None.
+
+    `entry`: one bind of `hyprctl binds -j` (numbers) or of the text form
+    (the same fields as strings).
+    """
     try:
-        return parse(text)
-    except ComboError:
-        return text
+        mask, keycode = int(entry.get("modmask") or 0), int(entry.get("keycode") or 0)
+        key = f"code:{keycode}" if keycode else entry.get("key", "")
+        return parse(" + ".join([*(name for name, bit in _MASKS if mask & bit), key]))
+    except (ValueError, ComboError):
+        return None
 
 
 def _what(entry: dict) -> str:
@@ -101,9 +105,10 @@ def outside(live: list, own) -> dict:
     """
     by_combo = {}
     for entry in live:
-        if entry.get("submap") or entry.get("catch_all"):
+        combo = live_combo(entry)
+        if entry.get("submap") or entry.get("catch_all") or combo is None:
             continue
-        by_combo.setdefault(live_combo(entry), []).append(Other(_what(entry)))
+        by_combo.setdefault(combo, []).append(Other(_what(entry)))
     for combo in set(own):
         if combo in by_combo:
             by_combo[combo].pop()

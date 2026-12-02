@@ -1,6 +1,7 @@
 """The Settings file: the Lua the Settings app writes and reads back.
 
-    lua = write(cat, values, overrides, binds, keep_bound)  # values: setting name -> value
+    lua = write(cat, values, overrides, binds)  # values: setting name -> value
+    lua = write(cat, values, binds=binds, keep_bound={"SUPER + J"})  # no unbind
     values = read(cat, lua)              # the settings the file sets
     overrides = read_overrides(cat, lua) # workspace -> {setting name -> value}
     binds = read_binds(cat, lua)         # Bind target Lua -> [Bind]
@@ -15,8 +16,9 @@ hl.unbind(key) and then hl.bind(key, <target Lua>, opts), so it replaces any
 earlier bind on that key, in Catalogue order and outside the guard: they are
 Hyprland's own dispatchers and hl.dsp.layout messages, which load without
 threecol. A key a bind outside the app uses (keep_bound) is never unbound,
-so both run (#100); a key on two targets is unbound once, before the first. read(), read_overrides() and read_binds() understand the file
-write() makes; a line they don't own is ignored.
+so both run (#100); a key on two targets is unbound once, before the first.
+read(), read_overrides() and read_binds() understand the file write()
+makes; a line they don't own is ignored.
 """
 
 import re

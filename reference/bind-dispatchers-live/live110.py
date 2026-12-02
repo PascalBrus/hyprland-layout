@@ -130,7 +130,7 @@ def warnings_shown(a):
         "chip": any(s.startswith("Double bind on SUPER + U: Also bound to exec_cmd") for s in shown),
         "inline": "SUPER + U: Also bound to exec_cmd; both run" in shown,
         "badge": "1 double bind" in shown,
-        "count": "1 warning; Save still works" in shown,
+        "count": "1 warning" in shown,
     }
 
 
