@@ -81,6 +81,28 @@ def cpp_value(text):
         return text
 
 
+def readme_table(readme, heading):
+    """The rows of the first table under `### heading`, as lists of cells."""
+    lines = readme.splitlines()
+    if f"### {heading}" not in lines:
+        sys.exit(f"catalogue: the README has no '### {heading}' heading; update {__file__}")
+    start = lines.index(f"### {heading}")
+    rows = []
+    for line in lines[start + 1 :]:
+        if line.startswith("#"):
+            break
+        if line.startswith("|"):
+            rows.append([cell.strip() for cell in re.split(r"(?<!\\)\|", line)[1:-1]])
+        elif rows:
+            break
+    return rows[2:]  # past the header and the |---| line
+
+
+def readme_value(cell):
+    """A README Default cell, such as `"unlimited"` or 0.25, as the Catalogue writes it."""
+    return cpp_value(cell.strip("`").strip('"'))
+
+
 def problems(root):
     """Every mismatch in the repo at `root`, as one line each."""
     root = pathlib.Path(root)
@@ -109,7 +131,30 @@ def problems(root):
             found.append(f"{name}: can't find {expression} in {' or '.join(HEADERS)}")
         elif not same(settings[name].default, default[0]):
             found.append(f"{name}: default is {settings[name].default!r} in the Catalogue but {default[0]!r} in {default[1]}")
+
+    readme = (root / "README.md").read_text()
+    found += all_settings_problems(settings, readme_table(readme, "All settings"))
     return sorted(found)
+
+
+def all_settings_problems(settings, rows):
+    """Where the README's All settings rows differ on name, default or per workspace."""
+    found = []
+    where = "the README's All settings"
+    listed = {}
+    for row in rows:
+        listed[row[0].strip("`")] = (readme_value(row[2]), row[3] == "yes")
+    for name in listed.keys() - settings.keys():
+        found.append(f"{name}: in {where} but not in the Catalogue")
+    for name in settings.keys() - listed.keys():
+        found.append(f"{name}: in the Catalogue but not in {where}")
+    for name in settings.keys() & listed.keys():
+        default, per_workspace = listed[name]
+        if not same(settings[name].default, default):
+            found.append(f"{name}: default is {settings[name].default!r} in the Catalogue but {default!r} in {where}")
+        if settings[name].per_workspace != per_workspace:
+            found.append(f"{name}: per workspace is {settings[name].per_workspace} in the Catalogue but {per_workspace} in {where}")
+    return found
 
 
 def same(a, b):

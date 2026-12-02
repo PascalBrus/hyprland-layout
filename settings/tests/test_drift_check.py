@@ -80,3 +80,43 @@ def test_a_default_that_differs_fails(tree, name, old, new, line):
     edit(tree, name, old, new)
 
     assert line in check.problems(tree)
+
+
+ALL_SETTINGS_ROW = '| `fill_first` | `"left"` or `"right"` | `"left"` | yes |'
+
+
+@pytest.mark.parametrize(
+    "new, line",
+    [
+        (
+            '| `fill_first` | `"left"` or `"right"` | `"right"` | yes |',
+            "fill_first: default is 'left' in the Catalogue but 'right' in the README's All settings",
+        ),
+        (
+            '| `fill_first` | `"left"` or `"right"` | `"left"` | no |',
+            "fill_first: per workspace is True in the Catalogue but False in the README's All settings",
+        ),
+        (
+            '| `fill_side` | `"left"` or `"right"` | `"left"` | yes |',
+            "fill_side: in the README's All settings but not in the Catalogue",
+        ),
+    ],
+)
+def test_an_all_settings_row_that_differs_fails(tree, new, line):
+    edit(tree, "README.md", ALL_SETTINGS_ROW, new)
+
+    found = check.problems(tree)
+
+    assert line in found
+
+
+def test_a_setting_missing_from_all_settings_fails(tree):
+    edit(tree, "README.md", "| `persist` | bool | true | no | yes | Save Divider positions across reloads and reboots |\n", "")
+
+    assert "persist: in the Catalogue but not in the README's All settings" in check.problems(tree)
+
+
+def test_a_per_workspace_flag_in_the_catalogue_is_checked_too(tree):
+    edit(tree, "settings/catalogue.toml", 'name = "step"\nkind = "fraction"\ndefault = 0.05\nrange = [0.0, 1.0]\nper_workspace = false', 'name = "step"\nkind = "fraction"\ndefault = 0.05\nrange = [0.0, 1.0]\nper_workspace = true')
+
+    assert "step: per workspace is True in the Catalogue but False in the README's All settings" in check.problems(tree)
