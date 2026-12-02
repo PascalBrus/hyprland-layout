@@ -15,7 +15,7 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent))
 import catalogue  # noqa: E402
@@ -25,6 +25,7 @@ import settings_file  # noqa: E402
 from config_locate import settings_path  # noqa: E402
 from controls import control  # noqa: E402
 from gif_view import gif_view  # noqa: E402
+from keys import DESCRIPTION, FIXED, SWITCHES, ComboError  # noqa: E402
 from model import Model, text_of  # noqa: E402
 from per_workspace import rows as workspace_rows, scope_note  # noqa: E402
 from search import hits  # noqa: E402
@@ -70,26 +71,35 @@ class Window(Adw.ApplicationWindow):
         super().__init__(application=app, default_width=1150, default_height=760)
         self.path = path
         self.cat = catalogue.load()
-        saved, saved_overrides, unreadable = {}, {}, None
+        saved, saved_overrides, saved_binds, unreadable = {}, {}, {}, None
         try:
             text = path.read_text()
             saved = settings_file.read(self.cat, text)
             saved_overrides = settings_file.read_overrides(self.cat, text)
+            saved_binds = settings_file.read_binds(self.cat, text)
         except FileNotFoundError:
             pass
         except (OSError, UnicodeDecodeError) as e:
             unreadable = f"Couldn't read {path.name}, starting from the defaults: {getattr(e, 'strerror', None) or e}"
-        self.model = Model(self.cat, saved, saved_overrides)
+        self.model = Model(self.cat, saved, saved_overrides, saved_binds)
         self.layouts = hypr.layouts()
         self.settings = {s.name: s for s in self.cat.settings}
-        entries = {**{s.name: s for s in self.cat.settings}, **{d.readme: d for d in self.cat.dispatchers}}
-        self.selected = entries.get(select, self.cat.settings[0])
+        self.entries = {**self.settings, **{d.readme: d for d in self.cat.dispatchers}}
+        self.selected = self.entries.get(select, self.cat.settings[0])
         self.expanded = {group: True for group in self.cat.groups}  # for the session
         self.searching = False
 
         self.save_action = Gio.SimpleAction.new("save", None)
         self.save_action.connect("activate", lambda *_: self.save())
         self.add_action(self.save_action)
+        # win.open("<setting name or dispatcher readme>") opens that entry's
+        # inspector. The switch ↔ dispatcher links use it, and it is on
+        # D-Bus (org.gtk.Actions), which the live checks call: a list row has
+        # no AT-SPI action.
+        open_action = Gio.SimpleAction.new("open", GLib.VariantType.new("s"))
+        open_action.connect("activate", lambda _a, name: self.select(self.entries[name.get_string()])
+                            if name.get_string() in self.entries else None)
+        self.add_action(open_action)
 
         self.title = Adw.WindowTitle(title=TITLE)
         header = Adw.HeaderBar(title_widget=self.title)
@@ -136,7 +146,7 @@ class Window(Adw.ApplicationWindow):
             sections.append(expander)
         for entry in (*self.cat.settings, *self.cat.dispatchers):
             row = Adw.ActionRow(title=entry.label, activatable=True, use_markup=False)
-            value = Gtk.Label(css_classes=["dim-label"])
+            value = Gtk.Label(css_classes=["dim-label"], ellipsize=Pango.EllipsizeMode.END, max_width_chars=22)
             dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], tooltip_text="Unsaved change")
             row.add_suffix(value)
             row.add_suffix(dot)
@@ -189,16 +199,18 @@ class Window(Adw.ApplicationWindow):
 
     def refresh(self):
         changed = self.model.changed()
-        self.title.set_subtitle("Unsaved changes" if changed else "Saved")
-        self.save_action.set_enabled(bool(changed))
+        self.title.set_subtitle("Unsaved changes" if self.model.dirty else "Saved")
+        self.save_action.set_enabled(self.model.dirty)
         for entry in self.cat.settings:
             _row, value, dot = self.rows[_key(entry)]
             value.set_label(self.model.text(entry.name))
             dot.set_visible(entry.name in changed)
+        targets = self.model.changed_targets()
         for entry in self.cat.dispatchers:
             _row, value, dot = self.rows[_key(entry)]
-            value.set_label("no keys")
-            dot.set_visible(False)
+            value.set_label(self.model.keys_text(entry))
+            value.set_tooltip_text(self.model.keys_text(entry))
+            dot.set_visible(any(t.lua in targets for t in entry.targets))
         self.refresh_warnings()
         groups = self.model.changed_groups()
         for group, (expander, count, dot) in self.sections.items():
@@ -304,18 +316,157 @@ class Window(Adw.ApplicationWindow):
                 box.append(self._workspace_group(entry))
             else:
                 box.append(Gtk.Label(label=scope_note(entry), xalign=0, wrap=True, css_classes=["dim-label"]))
+            if dispatchers := catalogue.switched(self.cat, entry.name):
+                box.append(self._dispatchers_group(dispatchers))
         else:
             box.append(Gtk.Label(label=entry.readme, xalign=0, selectable=True,
                                  css_classes=["dim-label", "monospace"]))
-            keys = Adw.PreferencesGroup(title="Keys")
-            for target in entry.targets:
-                row = Adw.ActionRow(title=target.label, subtitle=target.lua, use_markup=False,
-                                    subtitle_selectable=True)
-                row.add_suffix(Gtk.Label(label="no keys", css_classes=["dim-label"]))
-                keys.add(row)
-            box.append(keys)
+            if switches := catalogue.switches(self.cat, entry):
+                box.append(self._switches_group(switches))
+            box.append(self._keys_group(entry))
         self.inspector.set_child(box)
         self.refresh_warnings()
+
+    def _dispatchers_group(self, dispatchers):
+        """A switch's dispatchers, each a link to its inspector."""
+        group = Adw.PreferencesGroup(title="Changes these dispatchers")
+        for d in dispatchers:
+            row = Adw.ActionRow(title=d.label, subtitle=d.readme, use_markup=False)
+            link = self._link(d.label, d.readme)
+            row.add_suffix(link)
+            row.set_activatable_widget(link)
+            group.add(row)
+        return group
+
+    def _link(self, label, name):
+        """A → button that opens the entry `name` (win.open)."""
+        link = Gtk.Button(icon_name="go-next-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                          tooltip_text=f"Open {label}", action_name="win.open",
+                          action_target=GLib.Variant("s", name))
+        link.update_property([Gtk.AccessibleProperty.LABEL], [f"Open {label}"])
+        return link
+
+    def _switches_group(self, switches):
+        """A dispatcher's binds.* / wrap.* switches, each with a link to its own inspector."""
+        group = Adw.PreferencesGroup(title="Switches")
+        for setting in switches:
+            row = Adw.ActionRow(title=setting.label, subtitle=setting.name, use_markup=False)
+            for widget in self._control(setting, self.model.value(setting.name),
+                                        lambda v, name=setting.name: self.change(name, v)):
+                row.add_suffix(widget)
+            row.add_suffix(self._link(setting.label, setting.name))
+            group.add(row)
+        return group
+
+    # ── Keys ─────────────────────────────────────────────────────────────
+
+    def _keys_group(self, dispatcher):
+        group = Adw.PreferencesGroup(title="Keys")
+        record = Gtk.ToggleButton(label="Record", sensitive=False, tooltip_text="Record comes in a later version")
+        typed = Gtk.ToggleButton(label="Type", active=True, group=record)
+        mode = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
+        mode.append(record)
+        mode.append(typed)
+        group.set_header_suffix(mode)
+        for target in dispatcher.targets:
+            row = Adw.ActionRow(title=target.label, subtitle=target.lua, use_markup=False,
+                                subtitle_selectable=True)
+            chips = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, valign=Gtk.Align.CENTER,
+                                max_children_per_line=3, column_spacing=6, row_spacing=6)
+            for index, bind in enumerate(self.model.combos(target.lua)):
+                chips.append(self._chip(target, index, bind))
+            if not self.model.combos(target.lua):
+                chips.append(Gtk.Label(label="no keys", css_classes=["dim-label"]))
+            row.add_suffix(chips)
+            row.add_suffix(self._add_button(target))
+            group.add(row)
+        return group
+
+    def _chip(self, target, index, bind):
+        """SUPER + H, its ⋮ options menu and ×."""
+        chip = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
+        chip.append(Gtk.Button(label=bind.combo, css_classes=["monospace"], can_focus=False,
+                               tooltip_text=bind.options.get(DESCRIPTION) or None))
+        menu = Gtk.MenuButton(icon_name="view-more-symbolic", tooltip_text=f"Options for {bind.combo}",
+                              popover=Gtk.Popover(child=self._options(target, index, bind)))
+        menu.update_property([Gtk.AccessibleProperty.LABEL], [f"Options for {bind.combo}"])
+        chip.append(menu)
+        remove = Gtk.Button(icon_name="window-close-symbolic", tooltip_text=f"Remove {bind.combo}")
+        remove.update_property([Gtk.AccessibleProperty.LABEL], [f"Remove {bind.combo}"])
+        remove.connect("clicked", lambda *_: self.change_keys(lambda: self.model.remove_combo(target.lua, index)))
+        chip.append(remove)
+        return chip
+
+    def _options(self, target, index, bind):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_start=6, margin_end=6,
+                      margin_top=6, margin_bottom=6)
+        for name in FIXED:
+            if bind.options.get(name):
+                box.append(self._option_row(name, Gtk.Switch(active=True, sensitive=False,
+                                                             tooltip_text="Fixed on for this target")))
+        for name in SWITCHES:
+            switch = Gtk.Switch(active=bool(bind.options.get(name)))
+            switch.update_property([Gtk.AccessibleProperty.LABEL], [name])
+            switch.connect("notify::active",
+                           lambda w, _p, n=name: self.change_option(target.lua, index, n, w.get_active()))
+            box.append(self._option_row(name, switch))
+        entry = Gtk.Entry(text=bind.options.get(DESCRIPTION, ""), placeholder_text="description")
+        entry.update_property([Gtk.AccessibleProperty.LABEL], [DESCRIPTION])
+        entry.connect("changed", lambda w: self.change_option(target.lua, index, DESCRIPTION, w.get_text()))
+        box.append(entry)
+        kept = {n: v for n, v in bind.options.items() if n not in (*FIXED, *SWITCHES, DESCRIPTION)}
+        for name, value in sorted(kept.items()):
+            box.append(self._option_row(name, Gtk.Label(label=str(value).lower(), css_classes=["dim-label"],
+                                                        tooltip_text="Kept as read; not changed here")))
+        return box
+
+    def _option_row(self, name, widget):
+        row = Gtk.Box(spacing=12)
+        row.append(Gtk.Label(label=name, xalign=0, hexpand=True))
+        widget.set_valign(Gtk.Align.CENTER)
+        row.append(widget)
+        return row
+
+    def _add_button(self, target):
+        """+: type a combo, Enter or Add adds it, a mistake is said under the field."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_start=6, margin_end=6,
+                      margin_top=6, margin_bottom=6)
+        hint = "SUPER + mouse:272" if target.options.get("mouse") else "SUPER + H"
+        entry = Gtk.Entry(placeholder_text=hint, width_chars=24)
+        entry.update_property([Gtk.AccessibleProperty.LABEL], [f"Combo for {target.label}"])
+        error = Gtk.Label(xalign=0, wrap=True, max_width_chars=30, css_classes=["error"], visible=False)
+        add = Gtk.Button(label="Add", css_classes=["suggested-action"])
+        box.append(entry)
+        box.append(error)
+        box.append(add)
+        popover = Gtk.Popover(child=box)
+        button = Gtk.MenuButton(icon_name="list-add-symbolic", valign=Gtk.Align.CENTER, popover=popover,
+                                tooltip_text=f"Add a combo to {target.label}", css_classes=["flat"])
+        button.update_property([Gtk.AccessibleProperty.LABEL], [f"Add a combo to {target.label}"])
+
+        def submit(*_):
+            try:
+                self.model.add_combo(target.lua, entry.get_text())
+            except ComboError as e:
+                error.set_label(str(e))
+                error.set_visible(True)
+                return
+            popover.popdown()
+            # Rebuilt after the popover has closed, not from inside its handler.
+            GLib.idle_add(lambda: (self.show_inspector(), self.refresh()) and False)
+
+        entry.connect("activate", submit)
+        add.connect("clicked", submit)
+        return button
+
+    def change_keys(self, edit):
+        edit()
+        self.show_inspector()
+        self.refresh()
+
+    def change_option(self, lua, index, name, value):
+        self.model.set_option(lua, index, name, value)
+        self.refresh()
 
     def _setting_group(self, setting):
         group = Adw.PreferencesGroup()
@@ -455,14 +606,15 @@ class Window(Adw.ApplicationWindow):
     def show_file(self):
         text = Gtk.TextView(editable=False, monospace=True, cursor_visible=False, top_margin=12,
                             bottom_margin=12, left_margin=12, right_margin=12)
-        text.get_buffer().set_text(settings_file.write(self.cat, self.model.values(), self.model.overrides()))
+        text.get_buffer().set_text(settings_file.write(self.cat, self.model.values(), self.model.overrides(),
+                                                       self.model.binds()))
         header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Settings file", subtitle=str(self.path)))
         view = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=text, vexpand=True))
         view.add_top_bar(header)
         Adw.Dialog(child=view, content_width=720, content_height=560).present(self)
 
     def save(self):
-        lua = settings_file.write(self.cat, self.model.values(), self.model.overrides())
+        lua = settings_file.write(self.cat, self.model.values(), self.model.overrides(), self.model.binds())
         try:
             old = self.path.read_text()
         except (OSError, UnicodeDecodeError):

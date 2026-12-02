@@ -1,11 +1,11 @@
 """The Settings app's in-memory state: the global values, the per-workspace
-overrides, and what is unsaved.
+overrides, the combos per Bind target, and what is unsaved.
 
-    m = Model(cat, saved, saved_overrides)  # what the Settings file sets
+    m = Model(cat, saved, saved_overrides, saved_binds)  # what the Settings file sets
     m.set("left_width", 0.3)   # ValueError if the setting can't take it
     m.dirty, m.changed(), m.changed_groups()
     m.revert("left_width")     # the global value back to the saved one
-    m.mark_saved()             # after Save wrote m.values() and m.overrides()
+    m.mark_saved()             # after Save wrote m.values(), m.overrides() and m.binds()
 
     m.add_workspace("name:web")              # the user's exact string
     m.set_override("2", "left_rows", 0)      # ValueError if global only
@@ -13,12 +13,18 @@ overrides, and what is unsaved.
     m.clear_override("2", "left_rows")       # back to global
     m.workspaces(), m.overrides(), m.changed_overrides()
 
+    m.add_combo(lua, "super + h")          # ComboError if it doesn't parse
+    m.remove_combo(lua, 0)
+    m.set_option(lua, 0, "locked", True)   # a switch, or the description
+    m.combos(lua), m.binds(), m.keys_text(dispatcher), m.changed_targets()
+
 A value differs from its saved one or it doesn't: changing a value back
-makes it clean again. A workspace stays listed until Save, even with no
-overrides left; Save drops it.
+makes it clean again; the same goes for a Bind target's combos. A workspace
+stays listed until Save, even with no overrides left; Save drops it.
 """
 
-from catalogue import Catalogue, valid
+from catalogue import Catalogue, Dispatcher, valid
+from keys import DESCRIPTION, FIXED, SWITCHES, Bind, ComboError, parse
 
 # Fractions are kept to this many places, so 0.1 + 0.15 from a control
 # equals a typed 0.25.
@@ -26,7 +32,8 @@ PLACES = 4
 
 
 class Model:
-    def __init__(self, cat: Catalogue, saved: dict, saved_overrides: dict | None = None):
+    def __init__(self, cat: Catalogue, saved: dict, saved_overrides: dict | None = None,
+                 saved_binds: dict | None = None):
         self._settings = {s.name: s for s in cat.settings}
         self._saved = {name: _normal(s, saved.get(name, s.default)) for name, s in self._settings.items()}
         self._values = dict(self._saved)
@@ -34,6 +41,9 @@ class Model:
             ws: {name: _normal(self._settings[name], v) for name, v in opts.items()}
             for ws, opts in (saved_overrides or {}).items() if opts}
         self._overrides = {ws: dict(opts) for ws, opts in self._saved_overrides.items()}
+        self._targets = {t.lua: (t, d) for d in cat.dispatchers for t in d.targets}
+        self._saved_combos = {lua: tuple(b) for lua, b in (saved_binds or {}).items() if b and lua in self._targets}
+        self._combos = dict(self._saved_combos)
 
     def value(self, name: str):
         return self._values[name]
@@ -53,6 +63,7 @@ class Model:
 
     def mark_saved(self) -> None:
         self._saved = dict(self._values)
+        self._saved_combos = dict(self._combos)
         self._overrides = self.overrides()
         self._saved_overrides = self.overrides()
 
@@ -102,14 +113,75 @@ class Model:
         return self.changed_globals() | {name for _ws, name in self.changed_overrides()}
 
     def changed_groups(self) -> set[str]:
-        return {self._settings[name].group for name in self.changed()}
+        return ({self._settings[name].group for name in self.changed()}
+                | {self._targets[lua][1].group for lua in self.changed_targets()})
 
     @property
     def dirty(self) -> bool:
-        return bool(self.changed())
+        return bool(self.changed() or self.changed_targets())
 
     def text(self, name: str) -> str:
         return text_of(self._values[name])
+
+    # ── binds ────────────────────────────────────────────────────────────
+
+    def combos(self, lua: str) -> tuple[Bind, ...]:
+        return self._combos.get(lua, ())
+
+    def binds(self) -> dict:
+        """Bind target Lua -> [Bind], for the Settings file."""
+        return {lua: list(b) for lua, b in self._combos.items()}
+
+    def add_combo(self, lua: str, text: str) -> Bind:
+        """Add a typed combo to the target, with the target's default options."""
+        target, _ = self._targets[lua]
+        combo = parse(text, mouse=bool(target.options.get("mouse")))
+        if any(b.combo == combo for b in self.combos(lua)):
+            raise ComboError(f"{combo} is already a combo of {target.label}")
+        bind = Bind(combo, dict(target.options))
+        self._put(lua, self.combos(lua) + (bind,))
+        return bind
+
+    def remove_combo(self, lua: str, index: int) -> None:
+        combos = list(self.combos(lua))
+        del combos[index]
+        self._put(lua, tuple(combos))
+
+    def set_option(self, lua: str, index: int, name: str, value) -> None:
+        """Turn a switch on or off, or set the description ("" for none)."""
+        if name in SWITCHES:
+            if not isinstance(value, bool):
+                raise ValueError(f"{name}: {value!r} is not on or off")
+        elif name == DESCRIPTION:
+            if not isinstance(value, str):
+                raise ValueError(f"{name}: {value!r} is not text")
+        elif name in FIXED:
+            raise ValueError(f"{name} is fixed by the Bind target")
+        else:
+            raise ValueError(f"{name} is kept as it was read and can't be changed here")
+        combos = list(self.combos(lua))
+        options = dict(combos[index].options)
+        if value in (False, ""):
+            options.pop(name, None)
+        else:
+            options[name] = value
+        combos[index] = Bind(combos[index].combo, options)
+        self._put(lua, tuple(combos))
+
+    def changed_targets(self) -> set[str]:
+        return {lua for lua in self._combos.keys() | self._saved_combos.keys()
+                if self.combos(lua) != self._saved_combos.get(lua, ())}
+
+    def keys_text(self, dispatcher: Dispatcher) -> str:
+        """A dispatcher's list row: its combos, or "no keys"."""
+        combos = [b.combo for t in dispatcher.targets for b in self.combos(t.lua)]
+        return ", ".join(combos) if combos else "no keys"
+
+    def _put(self, lua: str, combos: tuple) -> None:
+        if combos:
+            self._combos[lua] = combos
+        else:
+            self._combos.pop(lua, None)
 
 
 def _normal(setting, value):
