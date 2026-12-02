@@ -1,14 +1,16 @@
 """The Settings file: the Lua the Settings app writes and reads back.
 
-    lua = write(cat, values, overrides)  # values: setting name -> value
+    lua = write(cat, values, overrides, always)  # values: setting name -> value
     values = read(cat, lua)              # the settings the file sets
     overrides = read_overrides(cat, lua) # workspace -> {setting name -> value}
 
 write() gives the header, then hl.config guarded by
-`if hl.plugin.threecol ~= nil`, holding only the values that differ from the
-Catalogue default, then one hl.workspace_rule per workspace with overrides:
-the user's exact workspace string and layout_opts, nothing else, so Hyprland
-merges it field by field with the user's own rule for that string. A
+`if hl.plugin.threecol ~= nil`, holding the values that differ from the
+Catalogue default, plus those in `always`: the settings the user's own files
+also set, so Save overrides them even back to the default. Then one
+hl.workspace_rule per workspace with overrides: the user's exact workspace
+string and layout_opts, nothing else, so Hyprland merges it field by field
+with the user's own rule for that string. A
 workspace with no overrides is left out. read() and read_overrides()
 understand the file write() makes; a line they don't own is ignored.
 """
@@ -22,10 +24,10 @@ HEADER = "-- Written by threecol-settings; edits here are overwritten on Save."
 _INDENT = "    "
 
 
-def write(cat: Catalogue, values: dict, overrides: dict | None = None) -> str:
+def write(cat: Catalogue, values: dict, overrides: dict | None = None, always=frozenset()) -> str:
     flat, nested = [], {}
     for s in cat.settings:
-        if s.name not in values or values[s.name] == s.default:
+        if s.name not in values or values[s.name] == s.default and s.name not in always:
             continue
         table, _, key = s.name.rpartition(".")
         line = f"{key} = {_lua(values[s.name])},"
