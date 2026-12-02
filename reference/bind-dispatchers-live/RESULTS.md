@@ -207,3 +207,10 @@ The look of the warnings in the window wasn't checked from here: a screenshot ne
 | `real_config` | The author's own `~/.config/hypr/hyprland.lua` (17 files, read only): the app opens clean, with no Couldn't import, and no Settings file is written there | PASS |
 
 **Found:** the Settings file's guard `if hl.plugin.threecol ~= nil then` is never true. threecol registers no Lua function, so `hl.plugin` holds only `load` (probed in the nested instance at load and after a reload), and Hyprland skips every global setting the app writes. Only the unguarded workspace rules apply. `live111.py` loads the Settings file with the guard replaced by `do`, so these checks don't cover the guard.
+
+**Fixed (2026-12-02, branch `fix/settings-guard`):** the Settings file now writes `pcall(hl.config, { plugin = { threecol = { … } } })` with no guard, and `live111.py` loads the real file. Probed in the nested 0.57.2 with a file holding that call, a commented-out `-- threecol-settings: needs newer threecol: …` line, a workspace rule and a bind:
+
+- threecol loaded: `pcall` returns `true`, `getoption` shows every value with `set: true`, no config errors, the rule and bind after it apply.
+- threecol not loaded (load line taken out, plugin unloaded): `hl.config` does **not** raise. `pcall` returns `true`, and Hyprland lists `unknown config key 'plugin.threecol.<name>'` per key in `hyprctl configerrors` (the error overlay). The rule and bind after it still apply. So `pcall` can't hide a missing plugin; it only stops a Lua error from ending the file.
+
+Rerun with the new file: `live111.py` `reimport` and `real_config` PASS, `first_start` fails only on the Couldn't import dialog's AT-SPI content, as above (its Save, `luac -p` and reload checks pass: Hyprland reports `left_width` 0.25 from the file). `live105.py` 6/6, `live106.py` 4/4, `live108.py` 3/3.

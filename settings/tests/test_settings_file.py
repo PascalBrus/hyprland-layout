@@ -25,20 +25,18 @@ def test_writes_only_the_values_that_differ_from_the_default():
     lua = write(CAT, {"left_width": 0.3, "right_width": 0.25, "right_rows": 2, "wrap.focus": False, "fill_first": "right"})
 
     assert lua == HEADER + """
-if hl.plugin.threecol ~= nil then
-    hl.config({
-        plugin = {
-            threecol = {
-                left_width = 0.3,
-                right_rows = 2,
-                fill_first = "right",
-                wrap = {
-                    focus = false,
-                },
+pcall(hl.config, {
+    plugin = {
+        threecol = {
+            left_width = 0.3,
+            right_rows = 2,
+            fill_first = "right",
+            wrap = {
+                focus = false,
             },
         },
-    })
-end
+    },
+})
 """
 
 
@@ -48,26 +46,24 @@ def test_a_setting_the_users_files_also_set_is_written_even_at_its_default():
     lua = write(CAT, values, always={"left_width", "wrap.focus", "fill_first"})
 
     assert lua == HEADER + """
-if hl.plugin.threecol ~= nil then
-    hl.config({
-        plugin = {
-            threecol = {
-                left_width = 0.25,
-                fill_first = "left",
-                wrap = {
-                    focus = true,
-                },
+pcall(hl.config, {
+    plugin = {
+        threecol = {
+            left_width = 0.25,
+            fill_first = "left",
+            wrap = {
+                focus = true,
             },
         },
-    })
-end
+    },
+})
 """
 
 
 def test_all_defaults_write_an_empty_threecol_table():
     lua = write(CAT, {s.name: s.default for s in CAT.settings})
 
-    assert "threecol = {\n            },\n" in lua
+    assert "threecol = {\n        },\n" in lua
     assert lua.startswith(HEADER)
 
 
@@ -89,22 +85,21 @@ def test_read_leaves_out_the_settings_the_file_doesnt_set():
 
 
 def test_read_ignores_lines_it_doesnt_own():
-    lua = write(CAT, {"step": 0.07}).replace("step = 0.07,", "step = 0.07,\n                bogus = 3,\n                -- a comment")
+    lua = write(CAT, {"step": 0.07}).replace("step = 0.07,", "step = 0.07,\n            bogus = 3,\n"
+                                              "            -- threecol-settings: needs newer threecol: left_rows = 2,")
 
     assert read(CAT, lua) == {"step": 0.07}
 
 
 # ---- workspace rules ----
 
-GUARDED_EMPTY = HEADER + """
-if hl.plugin.threecol ~= nil then
-    hl.config({
-        plugin = {
-            threecol = {
-            },
+CONFIG_EMPTY = HEADER + """
+pcall(hl.config, {
+    plugin = {
+        threecol = {
         },
-    })
-end
+    },
+})
 """
 
 
@@ -114,7 +109,7 @@ def test_writes_one_workspace_rule_per_workspace_after_the_config():
         "name:web": {"centre_master": False, "left_width": 0.3},
     })
 
-    assert lua == GUARDED_EMPTY + """
+    assert lua == CONFIG_EMPTY + """
 hl.workspace_rule({
     workspace = "2",
     layout_opts = {
@@ -141,7 +136,7 @@ def test_a_workspace_rule_keeps_the_exact_workspace_string():
 
 
 def test_a_workspace_with_no_overrides_left_is_dropped():
-    assert write(CAT, {}, {"3": {}}) == GUARDED_EMPTY
+    assert write(CAT, {}, {"3": {}}) == CONFIG_EMPTY
 
 
 def test_an_override_equal_to_the_default_is_still_written():
@@ -196,7 +191,7 @@ def test_binds_come_after_hl_config_each_unbound_first_in_catalogue_order():
         FOCUS_LEFT: [Bind("SUPER + H"), Bind("SUPER + Left")],
     })
 
-    assert lua == GUARDED_EMPTY + """
+    assert lua == CONFIG_EMPTY + """
 hl.unbind("SUPER + H")
 hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))
 hl.unbind("SUPER + Left")
@@ -214,7 +209,7 @@ def test_the_unbind_is_skipped_for_a_combo_an_outside_bind_uses():
         RESET: [Bind("SUPER + R")],
     }, keep_bound={"SUPER + J", "SUPER + Return"})
 
-    assert lua == GUARDED_EMPTY + """
+    assert lua == CONFIG_EMPTY + """
 hl.unbind("SUPER + H")
 hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))
 hl.bind("SUPER + J", hl.dsp.focus({ direction = "left" }))
@@ -226,7 +221,7 @@ hl.bind("SUPER + R", hl.dsp.layout("reset"))
 def test_a_combo_on_two_targets_is_unbound_once_so_both_binds_stay():
     lua = write(CAT, {}, binds={FOCUS_LEFT: [Bind("SUPER + J")], RESET: [Bind("SUPER + J")]})
 
-    assert lua == GUARDED_EMPTY + """
+    assert lua == CONFIG_EMPTY + """
 hl.unbind("SUPER + J")
 hl.bind("SUPER + J", hl.dsp.focus({ direction = "left" }))
 hl.bind("SUPER + J", hl.dsp.layout("reset"))
@@ -242,7 +237,7 @@ def test_bind_options_mouse_targets_and_kept_options():
         RESET: [Bind("SUPER + R", {"transparent": True, "long_press": False, "description": ""})],
     })
 
-    assert lua == GUARDED_EMPTY + """
+    assert lua == CONFIG_EMPTY + """
 hl.unbind("SUPER + mouse:272")
 hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), { mouse = true })
 hl.unbind("SUPER + ALT + L")
