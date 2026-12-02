@@ -318,6 +318,22 @@ def fill(sp, ids, gap, badges=False):
         hold(gap)
 
 
+def already_open(sp, ids, focus=None, badges=None):
+    """Opens windows `ids` on sp as they are on the first frame of an app GIF:
+    no open animation, so the loop starts where it ends. `badges` labels
+    them, in the same order."""
+    for n, i in enumerate(ids):
+        open_win(sp, i, badge=badges[n] if badges else None)
+    for i in ids:
+        w = wins[i]
+        w.alpha.set(1.0)
+        w.scale.set(1.0)
+        w.rect.set(w.rect.b)
+    set_focus(focus)
+    for i in ids:
+        wins[i].focus.set(1.0 if i == focus else 0.0)
+
+
 def shown_rect(i):
     """Window i's rect as drawn this frame, mid-animation included, in area fractions."""
     return unpx(wins[i].rect.get(T))
@@ -354,9 +370,10 @@ def mouse_drag(sp, start, path, update, button="right"):
     key_up()
 
 
-def dnd(sp, i, path):
+def dnd(sp, i, path, settle=ANIM):
     """SUPER+left-drags window i along `path` (grab point, then (point, seconds)
-    pairs) with the drop indicator showing, and drops it."""
+    pairs) with the drop indicator showing, and drops it. The tiles take
+    `settle` seconds to their new places."""
     global dragged, pressed
     grab = path[0]
     move_cursor(grab, 0.6)
@@ -391,7 +408,7 @@ def dnd(sp, i, path):
     key_up()
     dragged = None
     indicator_alpha.to(0.0, T, 0.18)
-    retile(sp)
+    retile(sp, dur=settle)
     set_focus(i)
 
 
