@@ -12,6 +12,7 @@ Checks for the #79 sub-issues, run in the nested Hyprland of [`../since-46-live/
 | `live105.py` | #105: the Settings app (`settings/app.py`) in the nested instance, driven over AT-SPI: a second launch focuses the first window, Save writes a file that `luac -p` accepts and the next start reads, changing back is clean, the range holds, the preview and revert buttons, search |
 | `live106.py` | #106: per-workspace overrides in the Settings app: Add a workspace and Set its own write one `hl.workspace_rule` with `layout_opts` only, which reaches workspace 3 after `hyprctl reload`; ↺ clears one override and Save drops an emptied workspace; overrides read back; the not-threecol note on a live dwindle workspace 5; the global-only note. `python3 -I live106.py tree [setting]` prints the app's accessible tree |
 | `live117.py` | #117: the inspector's GIF (`settings/gif_view.py`): shown at full width for `left_width`, the placeholder for an empty GIF field, playback while shown and none once hidden |
+| `live119.py` | #119: the dispatcher GIFs: every dispatcher and `binds.*` / `wrap.*` switch opened with `app.py --select` shows its own GIF in the inspector, full width and in proportion; the app's own drawing of each inspector, twice 0.6 s apart, differs where the GIF is (both drawings saved in `nest/s119/shots/`) |
 | `hookblocker.cpp` | For `live83.py hook_failure`: a test plugin that holds the `moveFocus` hook. Build it as its header says, into the harness directory |
 
 ## Run
