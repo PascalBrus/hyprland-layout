@@ -92,14 +92,17 @@ def problems(root: Path) -> list[str]:
                      "settings/gifs/build.sh --model-checked")
     for name in stale(root):
         found.append(f"{name}: stale, its shot or the engine changed since it was built; {BUILD}")
-    for name in shots(root):
-        if name in README:
-            continue
-        gif = root / target(name)[1]
-        if gif.is_file() and gif.stat().st_size > LIMIT:
-            kb = -(-gif.stat().st_size // 1000)
-            found.append(f"{name}: {target(name)[1]} is {kb} KB, over the {LIMIT // 1000} KB limit")
+    found += [m for m in (oversize(root, name) for name in shots(root)) if m]
     return found
+
+
+def oversize(root: Path, name: str) -> str | None:
+    """Why an app GIF is over the size limit, or None."""
+    gif = root / target(name)[1]
+    if name in README or not gif.is_file() or gif.stat().st_size <= LIMIT:
+        return None
+    kb = -(-gif.stat().st_size // 1000)
+    return f"{name}: {target(name)[1]} is {kb} KB, over the {LIMIT // 1000} KB limit"
 
 
 def stamp(root: Path, name: str):
@@ -131,10 +134,8 @@ if __name__ == "__main__":
             print(name, *target(name))
     elif command == "stamp":
         for name in args:
-            gif = root / target(name)[1]
-            if name not in README and gif.stat().st_size > LIMIT:
-                sys.exit(f"{name}: {target(name)[1]} is {gif.stat().st_size // 1000} KB, over the "
-                         f"{LIMIT // 1000} KB limit; make the shot shorter or calmer")
+            if oversize(root, name):
+                sys.exit(f"{oversize(root, name)}; make the shot shorter or calmer")
             stamp(root, name)
     elif command == "model-checked":
         stamp_model(root)
