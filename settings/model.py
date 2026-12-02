@@ -13,10 +13,12 @@ overrides, the combos per Bind target, and what is unsaved.
     m.clear_override("2", "left_rows")       # back to global
     m.workspaces(), m.overrides(), m.changed_overrides()
 
-    m.add_combo(lua, "super + h")          # ComboError if it doesn't parse
+    move = m.add_combo(lua, "super + h")   # ComboError if it doesn't parse
+    m.undo_move(move)                      # a Move: taken from another target
     m.remove_combo(lua, 0)
     m.set_option(lua, 0, "locked", True)   # a switch, or the description
     m.combos(lua), m.binds(), m.keys_text(dispatcher), m.changed_targets()
+    m.saved_combos(), m.label(lua)
 
 A value differs from its saved one or it doesn't: changing a value back
 makes it clean again; the same goes for a Bind target's combos. A workspace
@@ -132,6 +134,10 @@ class Model:
     def binds(self) -> dict:
         """Bind target Lua -> [Bind], for the Settings file."""
         return {lua: list(b) for lua, b in self._combos.items()}
+
+    def saved_combos(self) -> set[str]:
+        """The combos the saved Settings file binds: the `own` of clashes.outside."""
+        return {b.combo for binds in self._saved_combos.values() for b in binds}
 
     def add_combo(self, lua: str, text: str) -> Move | None:
         """Add a typed combo to the target, with the target's default options.

@@ -95,6 +95,15 @@ def test_the_apps_own_bind_isnt_outside():
     assert found == {"SUPER + J": [Other("exec_cmd")]}
 
 
+def test_the_saved_combos_are_the_apps_own_until_the_next_save():
+    m = Model(CAT, {}, saved_binds={FOCUS_DOWN: [Bind("SUPER + J")]})
+    m.add_combo(FOCUS_LEFT, "SUPER + H")
+    assert m.saved_combos() == {"SUPER + J"}
+
+    m.mark_saved()
+    assert m.saved_combos() == {"SUPER + J", "SUPER + H"}
+
+
 def test_binds_in_a_submap_and_catch_alls_dont_clash():
     assert outside([live(64, "J", submap="resize"), live(0, "", catch_all=True)], own=[]) == {}
 

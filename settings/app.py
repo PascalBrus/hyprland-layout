@@ -3,7 +3,7 @@
     python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows]
 
 The thin GTK layer over catalogue, model, controls, per_workspace, search,
-settings_file and config_locate. It isn't unit-tested; it is checked by running it.
+settings_file, clashes and config_locate. It isn't unit-tested; it is checked by running it.
 """
 
 import argparse
@@ -19,6 +19,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent))
 import catalogue  # noqa: E402
+import clashes  # noqa: E402
 import hypr  # noqa: E402
 import settings_file  # noqa: E402
 from config_locate import settings_path  # noqa: E402
@@ -32,10 +33,12 @@ from search import hits  # noqa: E402
 APP_ID = "io.github.PascalBrus.ThreecolSettings"
 TITLE = "threecol settings"
 DOT = "●"
+RELOAD_WAIT_MS = 1500  # after Save, before asking Hyprland for its binds again
 
 CSS = """
 .dirty-dot { color: @accent_color; font-size: 0.7em; }
 .gif-placeholder { min-height: 180px; }
+.warning-count { color: @warning_color; }
 """
 
 
@@ -80,6 +83,8 @@ class Window(Adw.ApplicationWindow):
             unreadable = f"Couldn't read {path.name}, starting from the defaults: {getattr(e, 'strerror', None) or e}"
         self.model = Model(self.cat, saved, saved_overrides, saved_binds)
         self.layouts = hypr.layouts()
+        self.move_toast = None  # the "taken from · Undo" toast while it shows
+        self.read_live_binds()
         self.settings = {s.name: s for s in self.cat.settings}
         self.entries = {**self.settings, **{d.readme: d for d in self.cat.dispatchers}}
         self.selected = self.entries.get(select, self.cat.settings[0])
@@ -103,6 +108,8 @@ class Window(Adw.ApplicationWindow):
         save = Gtk.Button(label="Save", action_name="win.save", tooltip_text="Save (Ctrl+S)")
         save.add_css_class("suggested-action")
         header.pack_end(save)
+        self.warning_count = Gtk.Label(css_classes=["warning-count"], visible=False)
+        header.pack_end(self.warning_count)
         preview = Gtk.Button(label="Settings file", tooltip_text="What Save would write")
         preview.connect("clicked", lambda *_: self.show_file())
         header.pack_start(preview)
@@ -128,6 +135,7 @@ class Window(Adw.ApplicationWindow):
         sections.add_css_class("boxed-list")
         self.sections = {}  # group -> (expander, count label, dot label)
         self.rows = {}  # entry key -> (row, value label, dot label)
+        self.badges = {}  # dispatcher readme -> its double-bind badge
         for group in self.cat.groups:
             expander = Adw.ExpanderRow(title=group, expanded=True, use_markup=False)
             count = Gtk.Label(css_classes=["dim-label"])
@@ -143,6 +151,10 @@ class Window(Adw.ApplicationWindow):
             dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], tooltip_text="Unsaved change")
             row.add_suffix(value)
             row.add_suffix(dot)
+            if isinstance(entry, catalogue.Dispatcher):
+                badge = Gtk.Image(icon_name="dialog-warning-symbolic", css_classes=["warning"], visible=False)
+                row.add_suffix(badge)
+                self.badges[entry.readme] = badge
             row.connect("activated", lambda _row, e=entry: self.select(e))
             self.sections[entry.group][0].add_row(row)
             self.rows[_key(entry)] = (row, value, dot)
@@ -179,6 +191,8 @@ class Window(Adw.ApplicationWindow):
         self.refresh()
 
     def select(self, entry):
+        if entry is not self.selected:
+            self.end_move()  # leaving the screen makes a move final
         self.selected = entry
         self.show_inspector()
 
@@ -198,6 +212,20 @@ class Window(Adw.ApplicationWindow):
             value.set_label(self.model.keys_text(entry))
             value.set_tooltip_text(self.model.keys_text(entry))
             dot.set_visible(any(t.lua in targets for t in entry.targets))
+        doubles = self.doubles()
+        for entry in self.cat.dispatchers:
+            n = sum(1 for (lua, _combo) in doubles if any(t.lua == lua for t in entry.targets))
+            text = f"{n} double bind{'s' if n != 1 else ''}"
+            badge = self.badges[entry.readme]
+            badge.set_visible(n > 0)
+            badge.set_tooltip_text(text)
+            badge.update_property([Gtk.AccessibleProperty.LABEL], [text])
+        count = self.warnings()
+        text = f"{count} warning{'s' if count != 1 else ''}; Save still works"
+        self.warning_count.set_label(f"⚠ {count}")
+        self.warning_count.set_visible(count > 0)
+        self.warning_count.set_tooltip_text(text)
+        self.warning_count.update_property([Gtk.AccessibleProperty.LABEL], [text])
         groups = self.model.changed_groups()
         for group, (expander, count, dot) in self.sections.items():
             collapsed = not expander.get_expanded()
@@ -213,6 +241,41 @@ class Window(Adw.ApplicationWindow):
                         text, dot = self.workspace_widgets[r.workspace]
                         text.set_label(r.text)
                         dot.set_visible(r.dirty)
+
+    def warnings(self) -> int:
+        """The count beside Save. The Validation warnings (#107) add to it."""
+        return len(self.doubles())
+
+    # ── key clashes ──────────────────────────────────────────────────────
+
+    def read_live_binds(self):
+        """The binds outside the app, from what Hyprland holds now."""
+        self.outside = clashes.outside(hypr.binds(), self.model.saved_combos())
+
+    def doubles(self):
+        return clashes.doubles(self.model.binds(), self.outside, self.model.label)
+
+    def moved(self, move):
+        """A combo was taken from another target: say so, with Undo, until the screen is left or Saved."""
+        self.end_move()
+        toast = Adw.Toast(title=f"{move.combo} taken from {self.model.label(move.taken_from)}",
+                          button_label="Undo", timeout=0, use_markup=False)
+        toast.connect("button-clicked", lambda *_: self.undo_move(move))
+        toast.connect("dismissed", lambda t: setattr(self, "move_toast", None) if self.move_toast is t else None)
+        self.move_toast = toast
+        self.toasts.add_toast(toast)
+
+    def undo_move(self, move):
+        self.move_toast = None
+        self.model.undo_move(move)
+        self.show_inspector()
+        self.refresh()
+
+    def end_move(self):
+        """Close the Undo toast: the move is final."""
+        if self.move_toast is not None:
+            toast, self.move_toast = self.move_toast, None
+            toast.dismiss()
 
     def _group(self, key):
         kind, name = key
@@ -295,20 +358,34 @@ class Window(Adw.ApplicationWindow):
                                 subtitle_selectable=True)
             chips = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, valign=Gtk.Align.CENTER,
                                 max_children_per_line=3, column_spacing=6, row_spacing=6)
+            doubles = self.doubles()
             for index, bind in enumerate(self.model.combos(target.lua)):
-                chips.append(self._chip(target, index, bind))
+                chips.append(self._chip(target, index, bind, doubles.get((target.lua, bind.combo))))
             if not self.model.combos(target.lua):
                 chips.append(Gtk.Label(label="no keys", css_classes=["dim-label"]))
             row.add_suffix(chips)
             row.add_suffix(self._add_button(target))
             group.add(row)
+            for bind in self.model.combos(target.lua):
+                if others := doubles.get((target.lua, bind.combo)):
+                    # Inline under the target, like a Validation warning.
+                    warning = Adw.ActionRow(title=f"{bind.combo}: {clashes.warning(others)}", use_markup=False,
+                                            css_classes=["warning"])
+                    warning.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+                    group.add(warning)
         return group
 
-    def _chip(self, target, index, bind):
-        """SUPER + H, its ⋮ options menu and ×."""
+    def _chip(self, target, index, bind, others=None):
+        """SUPER + H, its ⋮ options menu and ×; ⚠ when the combo is bound twice (others)."""
         chip = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
         chip.append(Gtk.Button(label=bind.combo, css_classes=["monospace"], can_focus=False,
                                tooltip_text=bind.options.get(DESCRIPTION) or None))
+        if others:
+            text = clashes.warning(others)
+            icon = Gtk.Button(icon_name="dialog-warning-symbolic", css_classes=["warning"], can_focus=False,
+                              tooltip_text=text)
+            icon.update_property([Gtk.AccessibleProperty.LABEL], [f"Double bind on {bind.combo}: {text}"])
+            chip.append(icon)
         menu = Gtk.MenuButton(icon_name="view-more-symbolic", tooltip_text=f"Options for {bind.combo}",
                               popover=Gtk.Popover(child=self._options(target, index, bind)))
         menu.update_property([Gtk.AccessibleProperty.LABEL], [f"Options for {bind.combo}"])
@@ -368,12 +445,14 @@ class Window(Adw.ApplicationWindow):
 
         def submit(*_):
             try:
-                self.model.add_combo(target.lua, entry.get_text())
+                move = self.model.add_combo(target.lua, entry.get_text())
             except ComboError as e:
                 error.set_label(str(e))
                 error.set_visible(True)
                 return
             popover.popdown()
+            if move:
+                self.moved(move)
             # Rebuilt after the popover has closed, not from inside its handler.
             GLib.idle_add(lambda: (self.show_inspector(), self.refresh()) and False)
 
@@ -524,15 +603,19 @@ class Window(Adw.ApplicationWindow):
     def show_file(self):
         text = Gtk.TextView(editable=False, monospace=True, cursor_visible=False, top_margin=12,
                             bottom_margin=12, left_margin=12, right_margin=12)
-        text.get_buffer().set_text(settings_file.write(self.cat, self.model.values(), self.model.overrides(),
-                                                       self.model.binds()))
+        text.get_buffer().set_text(self.settings_lua())
         header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Settings file", subtitle=str(self.path)))
         view = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=text, vexpand=True))
         view.add_top_bar(header)
         Adw.Dialog(child=view, content_width=720, content_height=560).present(self)
 
+    def settings_lua(self):
+        return settings_file.write(self.cat, self.model.values(), self.model.overrides(), self.model.binds(),
+                                   keep_bound=self.outside.keys())
+
     def save(self):
-        lua = settings_file.write(self.cat, self.model.values(), self.model.overrides(), self.model.binds())
+        self.end_move()
+        lua = self.settings_lua()
         try:
             old = self.path.read_text()
         except (OSError, UnicodeDecodeError):
@@ -548,9 +631,17 @@ class Window(Adw.ApplicationWindow):
             return
         self.model.mark_saved()
         self.layouts = hypr.layouts()
+        # Hyprland reloads the file it watches: ask again for its binds once it has.
+        GLib.timeout_add(RELOAD_WAIT_MS, self.after_reload)
         self.show_inspector()
         self.refresh()
         self.toasts.add_toast(Adw.Toast(title="Saved"))
+
+    def after_reload(self):
+        self.read_live_binds()
+        self.show_inspector()
+        self.refresh()
+        return False
 
     def restore(self, old):
         """Put back the file a failed Save truncated, as far as that works."""

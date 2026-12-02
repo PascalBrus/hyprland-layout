@@ -3,6 +3,7 @@
     hypr.focus_window(pid)   # focus this process's window
     layouts = hypr.layouts() # which layout a workspace string uses
     layouts.not_threecol("name:web")
+    hypr.binds()             # hyprctl binds -j, for clashes.outside
 
 Each call does nothing outside a Hyprland session or without hyprctl. More
 calls (getoption, configerrors, socket2 events) come with later tickets,
@@ -77,6 +78,12 @@ def layouts() -> Layouts:
     if not isinstance(general, dict) or not isinstance(live, list):
         return Layouts.unknown()
     return Layouts(general.get("str"), [], live)
+
+
+def binds() -> list:
+    """`hyprctl binds -j`: every bind Hyprland holds now; [] outside a Hyprland session."""
+    found = _json("binds")
+    return found if isinstance(found, list) else []
 
 
 def _json(*args):
