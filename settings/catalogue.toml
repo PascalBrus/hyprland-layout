@@ -160,7 +160,7 @@ per_workspace = false
 group = "Looping"
 label = "Direction focus loops"
 description = "Focus by direction goes from one end of the Chain to the other, and from a zone's bottom Row to its top. Off, it stops at the end."
-gif = ""
+gif = "gifs/out/focus.gif"
 
 [[setting]]
 name = "wrap.swap"
@@ -170,7 +170,7 @@ per_workspace = false
 group = "Looping"
 label = "Direction swap loops"
 description = "Swapping by direction loops the same way as focus. Off, it stops at the end."
-gif = ""
+gif = "gifs/out/swap.gif"
 
 [[setting]]
 name = "wrap.move"
@@ -180,7 +180,7 @@ per_workspace = false
 group = "Looping"
 label = "Move loops"
 description = "Moving a window past one end of the Chain brings it in past the other end. Off, it stops at the end."
-gif = ""
+gif = "gifs/out/move.gif"
 
 [[setting]]
 name = "wrap.swap_next"
@@ -190,7 +190,7 @@ per_workspace = false
 group = "Looping"
 label = "Swap next loops"
 description = "Swapping with the next or previous window goes from the Chain's end back to its start. Off, it stops at the end."
-gif = ""
+gif = "gifs/out/swap_next.gif"
 
 [[setting]]
 name = "wrap.cycle_next"
@@ -200,7 +200,7 @@ per_workspace = false
 group = "Looping"
 label = "Cycle next loops"
 description = "Cycling goes from the last window back to the first: along the Cycle for cycle_next, along the Chain for cyclenext and cycleprev. Off, it stops at the end."
-gif = ""
+gif = "gifs/out/cycle_next.gif"
 
 # ── Hyprland behaviour switches ──────────────────────────────────────────
 
@@ -212,7 +212,7 @@ per_workspace = false
 group = "Hyprland behaviour switches"
 label = "Direction focus the threecol way"
 description = "Focus by direction follows the Chain and a side zone's Rows. Off, it behaves as in Hyprland."
-gif = ""
+gif = "gifs/out/focus.gif"
 
 [[setting]]
 name = "binds.swap"
@@ -222,7 +222,7 @@ per_workspace = false
 group = "Hyprland behaviour switches"
 label = "Direction swap the threecol way"
 description = "Swapping by direction swaps with the window focus would go to. Off, it behaves as in Hyprland."
-gif = ""
+gif = "gifs/out/swap.gif"
 
 [[setting]]
 name = "binds.swap_next"
@@ -232,7 +232,7 @@ per_workspace = false
 group = "Hyprland behaviour switches"
 label = "Swap next the threecol way"
 description = "Swapping with the next or previous window follows the Chain. Off, it uses Hyprland's window order."
-gif = ""
+gif = "gifs/out/swap_next.gif"
 
 [[setting]]
 name = "binds.cycle_next"
@@ -242,7 +242,7 @@ per_workspace = false
 group = "Hyprland behaviour switches"
 label = "Cycle next the threecol way"
 description = "cycle_next walks the Cycle: the Chain, then the floating windows. Off, it uses Hyprland's window order."
-gif = ""
+gif = "gifs/out/cycle_next.gif"
 
 # ── Hyprland dispatchers ─────────────────────────────────────────────────
 
@@ -254,7 +254,7 @@ binds = "binds.focus"
 wrap = "wrap.focus"
 label = "Focus left or right"
 description = "Focuses one step along the Chain."
-gif = ""
+gif = "gifs/out/focus.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.focus({ direction = "left" })'
@@ -272,7 +272,7 @@ binds = "binds.focus"
 wrap = "wrap.focus"
 label = "Focus up or down"
 description = "Focuses the Row above or below in the same side zone. On Master or a lone Row it does nothing."
-gif = ""
+gif = "gifs/out/focus.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.focus({ direction = "up" })'
@@ -290,7 +290,7 @@ binds = "binds.swap"
 wrap = "wrap.swap"
 label = "Swap by direction"
 description = "Swaps the focused window with the one focus would go to in that direction."
-gif = ""
+gif = "gifs/out/swap.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.window.swap({ direction = "left" })'
@@ -316,7 +316,7 @@ binds = "binds.swap_next"
 wrap = "wrap.swap_next"
 label = "Swap with next or previous"
 description = "Swaps the focused window with the next or previous one on the Chain. Focus stays on the swapped window."
-gif = ""
+gif = "gifs/out/swap_next.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.window.swap({ next = true })'
@@ -334,7 +334,7 @@ binds = "binds.cycle_next"
 wrap = "wrap.cycle_next"
 label = "Cycle through windows"
 description = "Focuses the next or previous window on the Cycle: the Chain, then the workspace's floating windows."
-gif = ""
+gif = "gifs/out/cycle_next.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.window.cycle_next()'
@@ -351,7 +351,7 @@ group = "Hyprland dispatchers"
 wrap = "wrap.move"
 label = "Move by direction"
 description = "Moves the focused window between Zones and Rows along the Chain, swapping only where there is no room."
-gif = ""
+gif = "gifs/out/move.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.window.move({ direction = "left" })'
@@ -375,7 +375,7 @@ table = "hyprland"
 group = "Hyprland dispatchers"
 label = "Drag a window"
 description = "Drop onto another window to swap, onto the bottom quarter of a zone to add a Row, or into an empty zone. A highlight shows where it lands."
-gif = ""
+gif = "gifs/out/drag.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.window.drag()'
@@ -388,7 +388,7 @@ table = "hyprland"
 group = "Hyprland dispatchers"
 label = "Drag resize"
 description = "Drags the Dividers and Row edges with the mouse."
-gif = ""
+gif = "gifs/out/resize.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.window.resize()'
@@ -401,7 +401,7 @@ table = "hyprland"
 group = "Hyprland dispatchers"
 label = "Focus Master"
 description = "Focuses Master. On Master, goes to the first window after it in Fill order, stays, or goes back to where it came from."
-gif = ""
+gif = "gifs/out/focusmaster.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.layout("focusmaster")'
@@ -421,7 +421,7 @@ table = "hyprland"
 group = "Hyprland dispatchers"
 label = "Swap with Master"
 description = "Swaps the focused window with Master. On Master, swaps with the first window after it in Fill order."
-gif = ""
+gif = "gifs/out/swapwithmaster.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.layout("swapwithmaster")'
@@ -446,7 +446,7 @@ group = "Hyprland dispatchers"
 wrap = "wrap.cycle_next"
 label = "Next or previous tile"
 description = "Focuses the next or previous tile on the Chain."
-gif = ""
+gif = "gifs/out/cyclenext.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.layout("cyclenext")'
@@ -463,7 +463,7 @@ group = "Hyprland dispatchers"
 wrap = "wrap.swap_next"
 label = "Swap with next or previous tile"
 description = "Swaps with the next or previous tile on the Chain. Focus stays on the swapped window."
-gif = ""
+gif = "gifs/out/swap_next.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.layout("swapnext")'
@@ -482,7 +482,7 @@ group = "threecol dispatchers"
 wrap = "wrap.focus"
 label = "Chain focus"
 description = "Focus along the Chain and a side zone's Rows, without hooks. On a floating or fullscreen window, it runs Hyprland's direction focus."
-gif = ""
+gif = "gifs/out/focus.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.layout("focus l")'
@@ -507,7 +507,7 @@ group = "threecol dispatchers"
 wrap = "wrap.move"
 label = "Chain move"
 description = "Moves the focused tile as Move by direction does, without hooks. On a floating or fullscreen window, it does nothing."
-gif = ""
+gif = "gifs/out/move.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.layout("move l")'
@@ -531,7 +531,7 @@ table = "threecol"
 group = "threecol dispatchers"
 label = "Step resize width"
 description = "Makes the focused zone one step wider or narrower. A floating window grows or shrinks around its centre."
-gif = ""
+gif = "gifs/out/step_width.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.layout("resize wider")'
@@ -549,7 +549,7 @@ table = "threecol"
 group = "threecol dispatchers"
 label = "Step resize height"
 description = "Makes the focused Row one step taller or shorter; the other Rows give way."
-gif = ""
+gif = "gifs/out/step_height.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.layout("resize taller")'
@@ -567,7 +567,7 @@ table = "threecol"
 group = "threecol dispatchers"
 label = "Reset"
 description = "Puts the workspace's Dividers back to the settings and makes the Rows equal."
-gif = ""
+gif = "gifs/out/reset.gif"
 
 [[dispatcher.target]]
 lua = 'hl.dsp.layout("reset")'

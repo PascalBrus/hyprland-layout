@@ -151,11 +151,11 @@ def set_gif(root, entry, gif):
 
 def test_a_gif_that_is_filled_in_but_missing(tree):
     set_gif(tree, 'name = "left_width"', "gifs/out/left_width.gif")
-    set_gif(tree, "readme = 'hl.dsp.layout(\"reset\")'", "gifs/out/reset.gif")
+    set_gif(tree, "readme = 'hl.dsp.layout(\"reset\")'", "gifs/out/missing.gif")
 
     found = drift.problems(tree)
     assert "left_width: its GIF settings/gifs/out/left_width.gif is missing" in found
-    assert "hl.dsp.layout(\"reset\"): its GIF settings/gifs/out/reset.gif is missing" in found
+    assert "hl.dsp.layout(\"reset\"): its GIF settings/gifs/out/missing.gif is missing" in found
 
 
 def test_a_gif_that_exists_passes(tree):
