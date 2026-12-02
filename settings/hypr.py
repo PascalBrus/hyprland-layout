@@ -37,9 +37,13 @@ def _dispatch(expr: str) -> None:
 class Layouts:
     """The layouts in use, as Hyprland reported them when asked.
 
-    A workspace string's layout is its live workspace's, else the last rule
-    for that exact string that sets one, else general:layout. Selectors such
-    as r[1-3] aren't matched against rules: they get general:layout.
+    A workspace string's layout is its live workspace's (by id, or name:),
+    else the last of `rules` for that exact string that names one, else
+    general:layout. hyprctl doesn't report a rule's layout (workspacerules
+    leaves it out, checked on 0.57.2), so layouts() passes no rules and a
+    workspace that doesn't exist yet gets general:layout; rules found in the
+    user's own files can be passed in later. Selectors such as r[1-3] aren't
+    matched: they get general:layout.
     """
 
     def __init__(self, general: str | None, rules: list, live: list):
@@ -69,11 +73,10 @@ class Layouts:
 
 def layouts() -> Layouts:
     """What Hyprland says now; unknown outside a Hyprland session."""
-    general = _json("getoption", "general:layout")
-    rules, live = _json("workspacerules"), _json("workspaces")
-    if not isinstance(general, dict) or not isinstance(rules, list) or not isinstance(live, list):
+    general, live = _json("getoption", "general:layout"), _json("workspaces")
+    if not isinstance(general, dict) or not isinstance(live, list):
         return Layouts.unknown()
-    return Layouts(general.get("str"), rules, live)
+    return Layouts(general.get("str"), [], live)
 
 
 def _json(*args):
