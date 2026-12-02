@@ -1,12 +1,15 @@
 """The Settings app's calls to Hyprland, through hyprctl.
 
     hypr.focus_window(pid)   # focus this process's window
+    layouts = hypr.layouts() # which layout a workspace string uses
+    layouts.not_threecol("name:web")
 
 Each call does nothing outside a Hyprland session or without hyprctl. More
 calls (getoption, configerrors, socket2 events) come with later tickets,
 behind an interface tests can fake (#103).
 """
 
+import json
 import os
 import shutil
 import subprocess
@@ -29,3 +32,55 @@ def _dispatch(expr: str) -> None:
         subprocess.run(["hyprctl", "dispatch", expr], capture_output=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired):
         pass
+
+
+class Layouts:
+    """The layouts in use, as Hyprland reported them when asked.
+
+    A workspace string's layout is its live workspace's, else the last rule
+    for that exact string that sets one, else general:layout. Selectors such
+    as r[1-3] aren't matched against rules: they get general:layout.
+    """
+
+    def __init__(self, general: str | None, rules: list, live: list):
+        self._general = general
+        self._rules = rules
+        self._live = {}
+        for w in live:
+            self._live[str(w.get("id"))] = w.get("tiledLayout")
+            self._live["name:" + str(w.get("name"))] = w.get("tiledLayout")
+
+    @classmethod
+    def unknown(cls) -> "Layouts":
+        return cls(None, [], [])
+
+    def of(self, workspace: str) -> str | None:
+        if workspace in self._live:
+            return self._live[workspace]
+        for rule in reversed(self._rules):
+            if rule.get("workspaceString") == workspace and rule.get("layout"):
+                return rule["layout"]
+        return self._general
+
+    def not_threecol(self, workspace: str) -> bool:
+        layout = self.of(workspace)
+        return layout is not None and layout != "threecol"
+
+
+def layouts() -> Layouts:
+    """What Hyprland says now; unknown outside a Hyprland session."""
+    general = _json("getoption", "general:layout")
+    rules, live = _json("workspacerules"), _json("workspaces")
+    if not isinstance(general, dict) or not isinstance(rules, list) or not isinstance(live, list):
+        return Layouts.unknown()
+    return Layouts(general.get("str"), rules, live)
+
+
+def _json(*args):
+    if not os.environ.get("HYPRLAND_INSTANCE_SIGNATURE") or shutil.which("hyprctl") is None:
+        return None
+    try:
+        out = subprocess.run(["hyprctl", "-j", *args], capture_output=True, text=True, timeout=5).stdout
+        return json.loads(out)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
