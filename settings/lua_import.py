@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from catalogue import Catalogue, valid
+from keys import DESCRIPTION, FIXED, SWITCHES, ComboError, key_string, parse
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,18 @@ class Problem:
     what: str
 
 
+@dataclass(frozen=True)
+class KeyBind:
+    """A bind in the user's files that is still there after their own hl.unbinds."""
+    key: str  # as written: hl.unbind needs this spelling
+    combo: str  # in the one spelling keys.parse gives
+    target: str | None  # the Bind target's Lua; None for a bind that runs something else
+    options: dict  # the switches that are on, the description, kept options
+    what: str  # what it runs, as written, or "a Lua function"
+    where: str
+    read: bool = True  # False: what it runs couldn't be read (a function bind)
+
+
 @dataclass
 class Found:
     settings: dict = field(default_factory=dict)
@@ -46,6 +59,7 @@ class Found:
     rules: list = field(default_factory=list)
     couldnt: list = field(default_factory=list)
     files: list = field(default_factory=list)
+    binds: list = field(default_factory=list)  # [KeyBind], in the order Lua runs them
 
 
 # ── values ──────────────────────────────────────────────────────────────────
@@ -266,6 +280,10 @@ class Reader:
 
     def __init__(self, cat: Catalogue, root: Path, skip: Path | None):
         self.settings = {s.name: s for s in cat.settings}
+        self.targets = {}  # a target's action, in _form -> the target
+        for d in cat.dispatchers:
+            for t in d.targets:
+                self.targets[_form(_Parser(self, Path(), tokens(t.lua)).expr())] = t
         self.root = root
         self.skip = _same(skip)
         self.found = Found()
@@ -396,6 +414,107 @@ def _workspace_rule(self, path, args, line, context):
                                          " it follows the global value")
             continue
         self.found.overrides.setdefault(workspace, {})[key] = Set(value, self.where(path, key_line))
+
+
+@handles("hl.bind")
+def _bind(self, path, args, line, context):
+    key, action, opts = (list(args) + [None] * 3)[:3]
+    form = _form(action)
+    target = self.targets.get(form)
+    # An action it can't read may run one of the dispatchers: a function, or
+    # a call like a target's with an argument it can't work out.
+    unread = form is None and (not isinstance(action, Call) or any(_may_be(action, f) for f in self.targets))
+    if context:
+        if target or unread:
+            self.couldnt(path, line, f"hl.bind {context}")
+        return  # a bind it doesn't own, in a function or a loop: hyprctl still sees it
+    if not isinstance(key, str):
+        if target or unread:
+            self.couldnt(path, line, f"hl.bind with a key it can't read: {_unknown(key).why if key is not None else 'none'}")
+        return
+    try:
+        combo = parse(key, mouse=bool(target and target.options.get("mouse")))
+    except ComboError as e:
+        combo, error = None, e
+    where = self.where(path, line)
+    if unread:
+        what = "a Lua function" if isinstance(action, Unknown) and action.why == "a function" else "something it can't read"
+        self.couldnt(path, line, f"{key}: a bind that runs {what}; if it runs a threecol dispatcher, redo it in the app")
+        if combo:
+            self.found.binds.append(KeyBind(key, combo, None, {}, what, where, read=False))
+        return
+    if combo is None:
+        if target:
+            self.couldnt(path, line, f"hl.bind on {key!r}: {error}")
+        return
+    options = {}
+    if isinstance(opts, Table):
+        for name, value, opt_line in opts.fields():
+            if isinstance(value, (Unknown, Call)):
+                if target:
+                    self.couldnt(path, opt_line, f"{key}: the bind option {name}: {_unknown(value).why}; left out")
+                continue
+            if isinstance(value, Table) or value is None:
+                continue
+            if name in (*FIXED, *SWITCHES) and value is False or name == DESCRIPTION and value == "":
+                continue
+            options[name] = value
+    self.found.binds.append(KeyBind(key, combo, target.lua if target else None, options,
+                                    target.lua if target else _source(action), where))
+
+
+@handles("hl.unbind")
+def _unbind(self, path, args, line, context):
+    """hl.unbind(key) removes the binds before it on that key string, whatever they run."""
+    key = args[0] if args else None
+    if context or not isinstance(key, str):
+        return
+    self.found.binds = [b for b in self.found.binds if key_string(b.key) != key_string(key)]
+
+
+def _form(value):
+    """An action in a form that compares equal however it is written; None if part of it can't be read."""
+    if isinstance(value, Call):
+        args = tuple(_form(a) for a in value.args)
+        return None if None in args else ("call", value.name, args)
+    if isinstance(value, Table):
+        named = {(k, _form(v)) for k, v, _ in value.items if k is not None}
+        listed = tuple(_form(v) for k, v, _ in value.items if k is None)
+        if any(v is None for _k, v in named) or None in listed:
+            return None
+        return ("table", frozenset(named), listed)
+    if isinstance(value, (Unknown, _Name)) or value is None:
+        return None
+    return (type(value).__name__, value)
+
+
+def _may_be(value, form) -> bool:
+    """Whether an action with parts it can't read may be the one `_form` gave `form`."""
+    if isinstance(value, Unknown):
+        return True
+    if isinstance(value, Call):
+        return form[0] == "call" and form[1] == value.name and len(form[2]) == len(value.args) \
+            and all(_may_be(v, f) for v, f in zip(value.args, form[2]))
+    if isinstance(value, Table):
+        if form[0] != "table":
+            return False
+        named = {k: v for k, v, _ in value.items if k is not None}
+        listed = [v for k, v, _ in value.items if k is None]
+        theirs = dict(form[1])
+        return named.keys() == theirs.keys() and len(listed) == len(form[2]) \
+            and all(_may_be(v, theirs[k]) for k, v in named.items()) \
+            and all(_may_be(v, f) for v, f in zip(listed, form[2]))
+    return _form(value) == form
+
+
+def _source(value) -> str:
+    """An action as Lua, the way the warning names it: hl.dsp.exec_cmd("kitty")."""
+    if isinstance(value, Call):
+        return f"{value.name}({', '.join(_source(a) for a in value.args)})"
+    if isinstance(value, Table):
+        parts = [_source(v) if k is None else f"{k} = {_source(v)}" for k, v, _ in value.items]
+        return "{ " + ", ".join(parts) + " }" if parts else "{}"
+    return _lua_text(value)
 
 
 def _opt_value(setting, value):
