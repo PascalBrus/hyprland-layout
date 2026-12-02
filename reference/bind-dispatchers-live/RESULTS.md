@@ -158,3 +158,19 @@ Left for the author:
 A second launch needs `hyprctl dispatch` for the focus. With GTK's `present()` alone, Hyprland only marked the window urgent (`urgent>>` on socket2, focus stayed on T1): it focuses on an xdg-activation request only with `misc:focus_on_activate` and a token from a recent input event (`src/protocols/XDGActivation.cpp`, `CWindow::activate` in `src/desktop/view/window/Window.cpp`). So the app also focuses its window by pid (`settings/hypr.py`).
 
 Not checked live: the text inside the **Settings file** dialog, which GTK doesn't expose over AT-SPI; it is `settings_file.write()`, covered by `settings/tests/test_settings_file.py`. The look of the window wasn't checked from here: a screenshot needs the nested window on screen in the outer session.
+
+## #111: import from the user's config (2026-12-02)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from the #111 branch (on `bec9ddd`), run as `python3 settings/app.py --config nest/s111/hyprland.lua`. The nested instance runs that small user config, then the Settings file.
+- Run with [`live111.py`](live111.py), over AT-SPI. `live105.py` (6/6) and `live106.py` (4/4) still pass.
+
+**Result: 3 of 3 pass.**
+
+| Check | Seen | Result |
+|---|---|---|
+| `first_start` | No Settings file: "Unsaved changes", `left_width` 0.3 from Hyprland, "Also set in core/general.lua:7, overridden by Save", `min_width` 0.15 set through a function (taken from Hyprland, nothing to redo), **Couldn't import (2)** listing the looped rule at `core/workspaces.lua:5` and `stack_width` at `:7`. `left_width` back to 0.25 and Save: the file still writes `left_width = 0.25,`, `luac -p` passes, and after a reload Hyprland reports 0.25 | PASS |
+| `reimport` | With a Settings file setting `left_width` 0.25 and the user's files 0.35: the start is clean at 0.25; **Re-import from my config** shows 0.35 and "Unsaved changes"; Save writes 0.35 and drops `step` | PASS |
+| `real_config` | The author's own `~/.config/hypr/hyprland.lua` (17 files, read only): the app opens clean, with no Couldn't import, and no Settings file is written there | PASS |
+
+**Found:** the Settings file's guard `if hl.plugin.threecol ~= nil then` is never true. threecol registers no Lua function, so `hl.plugin` holds only `load` (probed in the nested instance at load and after a reload), and Hyprland skips every global setting the app writes. Only the unguarded workspace rules apply. `live111.py` loads the Settings file with the guard replaced by `do`, so these checks don't cover the guard.
