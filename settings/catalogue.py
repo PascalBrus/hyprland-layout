@@ -4,7 +4,8 @@
     cat = loads(text)       # the same, from TOML text
 
 Both return a frozen Catalogue or raise CatalogueError naming the entry at
-fault. valid(setting, value) says whether a value is one the setting may take. Rules across settings (Centred Master's equal widths, min_row_height
+fault. switches(cat, dispatcher) and switched(cat, name) link a dispatcher
+and its binds.* / wrap.* switches both ways. valid(setting, value) says whether a value is one the setting may take. Rules across settings (Centred Master's equal widths, min_row_height
 capping Row limits) aren't checked here; they belong to the resolve port.
 """
 
@@ -183,6 +184,17 @@ def _target(entry: _Entry) -> BindTarget:
         if not isinstance(value, bool):
             raise CatalogueError(f"{entry.name}: option {option!r} is not true or false")
     return BindTarget(lua=entry["lua"], label=entry["label"], options=options)
+
+
+def switches(cat: Catalogue, dispatcher: Dispatcher) -> tuple[Setting, ...]:
+    """The dispatcher's binds.* and wrap.* switches, in that order."""
+    by_name = {s.name: s for s in cat.settings}
+    return tuple(by_name[name] for name in (dispatcher.binds, dispatcher.wrap) if name is not None)
+
+
+def switched(cat: Catalogue, name: str) -> tuple[Dispatcher, ...]:
+    """The dispatchers the setting `name` changes, as their binds.* or wrap.* switch."""
+    return tuple(d for d in cat.dispatchers if name in (d.binds, d.wrap))
 
 
 def valid(setting: Setting, value) -> bool:
