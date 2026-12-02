@@ -3,7 +3,7 @@
     python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows]
 
 The thin GTK layer over catalogue, model, controls, per_workspace, search,
-settings_file and config_locate. It isn't unit-tested; it is checked by running it.
+settings_file, resolve and config_locate. It isn't unit-tested; it is checked by running it.
 """
 
 import argparse
@@ -15,15 +15,17 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).parent))
 import catalogue  # noqa: E402
 import hypr  # noqa: E402
+import resolve  # noqa: E402
 import settings_file  # noqa: E402
 from config_locate import settings_path  # noqa: E402
 from controls import control  # noqa: E402
 from gif_view import gif_view  # noqa: E402
+from keys import CANCEL, DESCRIPTION, FIXED, SWITCHES, ComboError, clicked, recorded  # noqa: E402
 from model import Model, text_of  # noqa: E402
 from per_workspace import rows as workspace_rows, scope_note  # noqa: E402
 from search import hits  # noqa: E402
@@ -34,6 +36,8 @@ DOT = "●"
 
 CSS = """
 .dirty-dot { color: @accent_color; font-size: 0.7em; }
+.warning-badge { color: @warning_color; }
+.rule-warning { padding: 8px 12px; }
 .gif-placeholder { min-height: 180px; }
 """
 
@@ -67,32 +71,48 @@ class Window(Adw.ApplicationWindow):
         super().__init__(application=app, default_width=1150, default_height=760)
         self.path = path
         self.cat = catalogue.load()
-        saved, saved_overrides, unreadable = {}, {}, None
+        saved, saved_overrides, saved_binds, unreadable = {}, {}, {}, None
         try:
             text = path.read_text()
             saved = settings_file.read(self.cat, text)
             saved_overrides = settings_file.read_overrides(self.cat, text)
+            saved_binds = settings_file.read_binds(self.cat, text)
         except FileNotFoundError:
             pass
         except (OSError, UnicodeDecodeError) as e:
             unreadable = f"Couldn't read {path.name}, starting from the defaults: {getattr(e, 'strerror', None) or e}"
-        self.model = Model(self.cat, saved, saved_overrides)
+        self.model = Model(self.cat, saved, saved_overrides, saved_binds)
         self.layouts = hypr.layouts()
         self.settings = {s.name: s for s in self.cat.settings}
-        entries = {**{s.name: s for s in self.cat.settings}, **{d.readme: d for d in self.cat.dispatchers}}
-        self.selected = entries.get(select, self.cat.settings[0])
+        self.entries = {**self.settings, **{d.readme: d for d in self.cat.dispatchers}}
+        self.selected = self.entries.get(select, self.cat.settings[0])
         self.expanded = {group: True for group in self.cat.groups}  # for the session
         self.searching = False
+        self.key_mode = "type"  # the Keys group's Record / Type switch, for the session
+        self.recording = None  # (target, its record button) while one records
+        self.grab = hypr.KeyGrab([], None)
+        self._record_controllers()
 
         self.save_action = Gio.SimpleAction.new("save", None)
         self.save_action.connect("activate", lambda *_: self.save())
         self.add_action(self.save_action)
+        # win.open("<setting name or dispatcher readme>") opens that entry's
+        # inspector. The switch ↔ dispatcher links use it, and it is on
+        # D-Bus (org.gtk.Actions), which the live checks call: a list row has
+        # no AT-SPI action.
+        open_action = Gio.SimpleAction.new("open", GLib.VariantType.new("s"))
+        open_action.connect("activate", lambda _a, name: self.select(self.entries[name.get_string()])
+                            if name.get_string() in self.entries else None)
+        self.add_action(open_action)
 
         self.title = Adw.WindowTitle(title=TITLE)
         header = Adw.HeaderBar(title_widget=self.title)
         save = Gtk.Button(label="Save", action_name="win.save", tooltip_text="Save (Ctrl+S)")
         save.add_css_class("suggested-action")
         header.pack_end(save)
+        # Beside Save, which a warning never disables.
+        self.warning_count = Gtk.Label(css_classes=["warning"], visible=False)
+        header.pack_end(self.warning_count)
         preview = Gtk.Button(label="Settings file", tooltip_text="What Save would write")
         preview.connect("clicked", lambda *_: self.show_file())
         header.pack_start(preview)
@@ -118,6 +138,7 @@ class Window(Adw.ApplicationWindow):
         sections.add_css_class("boxed-list")
         self.sections = {}  # group -> (expander, count label, dot label)
         self.rows = {}  # entry key -> (row, value label, dot label)
+        self.badges = {}  # setting name -> its warning badge
         for group in self.cat.groups:
             expander = Adw.ExpanderRow(title=group, expanded=True, use_markup=False)
             count = Gtk.Label(css_classes=["dim-label"])
@@ -129,10 +150,16 @@ class Window(Adw.ApplicationWindow):
             sections.append(expander)
         for entry in (*self.cat.settings, *self.cat.dispatchers):
             row = Adw.ActionRow(title=entry.label, activatable=True, use_markup=False)
-            value = Gtk.Label(css_classes=["dim-label"])
+            value = Gtk.Label(css_classes=["dim-label"], ellipsize=Pango.EllipsizeMode.END, max_width_chars=22)
             dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], tooltip_text="Unsaved change")
             row.add_suffix(value)
             row.add_suffix(dot)
+            if isinstance(entry, catalogue.Setting):
+                badge = Gtk.Image(icon_name="dialog-warning-symbolic", css_classes=["warning-badge"], visible=False,
+                                  tooltip_text="Involved in a warning")
+                badge.update_property([Gtk.AccessibleProperty.LABEL], ["Warning"])
+                row.add_prefix(badge)
+                self.badges[entry.name] = badge
             row.connect("activated", lambda _row, e=entry: self.select(e))
             self.sections[entry.group][0].add_row(row)
             self.rows[_key(entry)] = (row, value, dot)
@@ -179,16 +206,19 @@ class Window(Adw.ApplicationWindow):
 
     def refresh(self):
         changed = self.model.changed()
-        self.title.set_subtitle("Unsaved changes" if changed else "Saved")
-        self.save_action.set_enabled(bool(changed))
+        self.title.set_subtitle("Unsaved changes" if self.model.dirty else "Saved")
+        self.save_action.set_enabled(self.model.dirty)
         for entry in self.cat.settings:
             _row, value, dot = self.rows[_key(entry)]
             value.set_label(self.model.text(entry.name))
             dot.set_visible(entry.name in changed)
+        targets = self.model.changed_targets()
         for entry in self.cat.dispatchers:
             _row, value, dot = self.rows[_key(entry)]
-            value.set_label("no keys")
-            dot.set_visible(False)
+            value.set_label(self.model.keys_text(entry))
+            value.set_tooltip_text(self.model.keys_text(entry))
+            dot.set_visible(any(t.lua in targets for t in entry.targets))
+        self.refresh_warnings()
         groups = self.model.changed_groups()
         for group, (expander, count, dot) in self.sections.items():
             collapsed = not expander.get_expanded()
@@ -205,6 +235,64 @@ class Window(Adw.ApplicationWindow):
                         text.set_label(r.text)
                         dot.set_visible(r.dirty)
 
+    def refresh_warnings(self):
+        """Recomputed on every change: the badges, the count by Save, the inspector's warnings."""
+        found = resolve.warnings(self.model.values(), self.model.overrides())
+        involved = {name for w in found for name in w.settings}
+        for name, badge in self.badges.items():
+            badge.set_visible(name in involved)
+        self.warning_count.set_label(f"{len(found)} warning{'' if len(found) == 1 else 's'}")
+        self.warning_count.set_visible(bool(found))
+        setting = self.selected
+        if not isinstance(setting, catalogue.Setting) or getattr(self, "global_warnings", None) is None:
+            return
+        # A workspace's own warnings go on its row. A global-only setting has
+        # no rows, so it shows them under its control.
+        self._fill_warnings(self.global_warnings, setting, [
+            w for w in found if setting.name in w.settings and (w.workspace is None or not setting.per_workspace)])
+        for ws, (row, box) in self.workspace_warnings.items():
+            mine = [w for w in found if w.workspace == ws and setting.name in w.settings]
+            self._fill_warnings(box, setting, mine)
+            row.set_visible(bool(mine))
+
+    def _fill_warnings(self, box, setting, found):
+        if getattr(box, "shown", None) == found:
+            return  # unchanged: keep the widgets
+        box.shown = found
+        while child := box.get_first_child():
+            box.remove(child)
+        for w in found:
+            box.append(self._warning(setting, w))
+        box.set_visible(bool(found))
+
+    def _warning(self, setting, w):
+        """An inline warning: what is wrong, links to the other settings, and the fix."""
+        labels = {s.name: s.label for s in self.cat.settings}
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["rule-warning"])
+        top = Gtk.Box(spacing=8)
+        top.append(Gtk.Image(icon_name="dialog-warning-symbolic", css_classes=["warning-badge"],
+                             valign=Gtk.Align.START))
+        top.append(Gtk.Label(label=resolve.describe(w, labels), xalign=0, wrap=True, hexpand=True))
+        card.append(top)
+        actions = Gtk.Box(spacing=6)
+        for other in w.settings:
+            if other == setting.name:
+                continue
+            link = Gtk.Button(label=labels[other], css_classes=["flat"], tooltip_text=f"Go to {labels[other]}")
+            link.connect("clicked", lambda *_, name=other: self.select(self.settings[name]))
+            actions.append(link)
+        fix = Gtk.Button(label=resolve.fix_label(w), halign=Gtk.Align.END, hexpand=True,
+                         tooltip_text="Set what threecol would use anyway")
+        fix.connect("clicked", lambda *_: self.fix(w))
+        actions.append(fix)
+        card.append(actions)
+        return card
+
+    def fix(self, warning):
+        resolve.apply_fix(self.model, warning)
+        self.show_inspector()
+        self.refresh()
+
     def _group(self, key):
         kind, name = key
         if kind == "setting":
@@ -215,7 +303,11 @@ class Window(Adw.ApplicationWindow):
 
     def show_inspector(self):
         entry = self.selected
+        if self.recording:
+            self.stop_recording()  # its button is about to go
         self.workspace_widgets = {}
+        self.global_warnings = None
+        self.workspace_warnings = {}  # workspace -> (its warning row, the box in it)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=18, margin_end=18,
                       margin_top=18, margin_bottom=18)
         box.append(gif_view(entry.gif, entry.label))
@@ -226,21 +318,264 @@ class Window(Adw.ApplicationWindow):
             line = f"{entry.name} · default {text_of(entry.default)} · {scope}"
             box.append(Gtk.Label(label=line, xalign=0, selectable=True, css_classes=["dim-label", "monospace"]))
             box.append(self._setting_group(entry))
+            self.global_warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                           css_classes=["card"], visible=False)
+            box.append(self.global_warnings)
             if entry.per_workspace:
                 box.append(self._workspace_group(entry))
             else:
                 box.append(Gtk.Label(label=scope_note(entry), xalign=0, wrap=True, css_classes=["dim-label"]))
+            if dispatchers := catalogue.switched(self.cat, entry.name):
+                box.append(self._dispatchers_group(dispatchers))
         else:
             box.append(Gtk.Label(label=entry.readme, xalign=0, selectable=True,
                                  css_classes=["dim-label", "monospace"]))
-            keys = Adw.PreferencesGroup(title="Keys")
-            for target in entry.targets:
-                row = Adw.ActionRow(title=target.label, subtitle=target.lua, use_markup=False,
-                                    subtitle_selectable=True)
-                row.add_suffix(Gtk.Label(label="no keys", css_classes=["dim-label"]))
-                keys.add(row)
-            box.append(keys)
+            if switches := catalogue.switches(self.cat, entry):
+                box.append(self._switches_group(switches))
+            box.append(self._keys_group(entry))
         self.inspector.set_child(box)
+        self.refresh_warnings()
+
+    def _dispatchers_group(self, dispatchers):
+        """A switch's dispatchers, each a link to its inspector."""
+        group = Adw.PreferencesGroup(title="Changes these dispatchers")
+        for d in dispatchers:
+            row = Adw.ActionRow(title=d.label, subtitle=d.readme, use_markup=False)
+            link = self._link(d.label, d.readme)
+            row.add_suffix(link)
+            row.set_activatable_widget(link)
+            group.add(row)
+        return group
+
+    def _link(self, label, name):
+        """A → button that opens the entry `name` (win.open)."""
+        link = Gtk.Button(icon_name="go-next-symbolic", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                          tooltip_text=f"Open {label}", action_name="win.open",
+                          action_target=GLib.Variant("s", name))
+        link.update_property([Gtk.AccessibleProperty.LABEL], [f"Open {label}"])
+        return link
+
+    def _switches_group(self, switches):
+        """A dispatcher's binds.* / wrap.* switches, each with a link to its own inspector."""
+        group = Adw.PreferencesGroup(title="Switches")
+        for setting in switches:
+            row = Adw.ActionRow(title=setting.label, subtitle=setting.name, use_markup=False)
+            for widget in self._control(setting, self.model.value(setting.name),
+                                        lambda v, name=setting.name: self.change(name, v)):
+                row.add_suffix(widget)
+            row.add_suffix(self._link(setting.label, setting.name))
+            group.add(row)
+        return group
+
+    # ── Keys ─────────────────────────────────────────────────────────────
+
+    def _keys_group(self, dispatcher):
+        group = Adw.PreferencesGroup(title="Keys")
+        self.grab = hypr.key_grab(os.getpid())
+        recording = self.key_mode == "record" and not self.grab.blocked
+        record = Gtk.ToggleButton(label="Record", active=recording,
+                                  tooltip_text="Press a combo to add it, even one Hyprland already binds")
+        typed = Gtk.ToggleButton(label="Type", active=not recording, group=record)
+        record.connect("toggled", lambda w: self.set_key_mode("record" if w.get_active() else "type"))
+        mode = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
+        mode.append(record)
+        mode.append(typed)
+        group.set_header_suffix(mode)
+        if self.grab.blocked:
+            record.set_sensitive(False)
+            record.set_tooltip_text(f"Record can't work: {self.grab.blocked}")
+            group.set_description(f"Record can't catch keys: {self.grab.blocked}. Type the combo instead.")
+        elif recording and self.grab.reserved:
+            group.set_description("Reserved: Hyprland runs these even while Record is on (dont_inhibit), "
+                                  "so Type them: " + ", ".join(self.grab.reserved))
+        for target in dispatcher.targets:
+            row = Adw.ActionRow(title=target.label, subtitle=target.lua, use_markup=False,
+                                subtitle_selectable=True)
+            chips = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, valign=Gtk.Align.CENTER,
+                                max_children_per_line=3, column_spacing=6, row_spacing=6)
+            for index, bind in enumerate(self.model.combos(target.lua)):
+                chips.append(self._chip(target, index, bind))
+            if not self.model.combos(target.lua):
+                chips.append(Gtk.Label(label="no keys", css_classes=["dim-label"]))
+            row.add_suffix(chips)
+            row.add_suffix(self._record_button(target) if recording else self._add_button(target))
+            group.add(row)
+        return group
+
+    def set_key_mode(self, mode):
+        if mode == self.key_mode:
+            return
+        self.stop_recording()
+        self.key_mode = mode
+        # Rebuilt after the toggle's handler, not from inside it.
+        GLib.idle_add(lambda: self.show_inspector() and False)
+
+    # ── Record mode ──────────────────────────────────────────────────────
+    #
+    # While a target records, the window inhibits Hyprland's shortcuts
+    # (keyboard-shortcuts-inhibit), so a combo Hyprland binds reaches the app
+    # instead of running. It is restored as soon as recording stops: on a
+    # combo, on Esc, on a second press of the button, or when the window
+    # loses focus. The inhibitor belongs to the window's own surface, so the
+    # record button sits in the window and not in a popover.
+
+    def _record_button(self, target):
+        mouse = bool(target.options.get("mouse"))
+        tip = (f"Record a combo for {target.label}: click with a modifier held" if mouse
+               else f"Record a combo for {target.label}: press it, Esc cancels")
+        button = Gtk.ToggleButton(icon_name="media-record-symbolic", valign=Gtk.Align.CENTER,
+                                  tooltip_text=tip, css_classes=["flat"])
+        button.update_property([Gtk.AccessibleProperty.LABEL], [f"Record a combo for {target.label}"])
+        button.connect("toggled", lambda w: self.start_recording(target, w) if w.get_active()
+                       else self.stop_recording())
+        return button
+
+    def _record_controllers(self):
+        """Window-wide, in the capture phase: while recording they see every key and click first."""
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self.on_record_key)
+        self.add_controller(keys)
+        clicks = Gtk.GestureClick(button=0, propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        clicks.connect("pressed", self.on_record_click)
+        self.add_controller(clicks)
+        self.connect("notify::is-active", lambda *_: self.is_active() or self.stop_recording())
+
+    def start_recording(self, target, button):
+        if self.recording and self.recording[1] is not button:
+            self.stop_recording()
+        self.recording = (target, button)
+        self.get_surface().inhibit_system_shortcuts(None)
+        button.set_icon_name("media-playback-stop-symbolic")
+
+    def stop_recording(self, combo=None):
+        """Stop recording and restore Hyprland's shortcuts; add `combo` if one was recorded."""
+        if self.recording is None:
+            return
+        target, button = self.recording
+        self.recording = None
+        self.get_surface().restore_system_shortcuts()
+        button.set_active(False)
+        button.set_icon_name("media-record-symbolic")
+        if combo is None:
+            return
+        try:
+            self.model.add_combo(target.lua, combo)
+        except ComboError as e:
+            self.toasts.add_toast(Adw.Toast(title=str(e)))
+            return
+        GLib.idle_add(lambda: (self.show_inspector(), self.refresh()) and False)
+
+    def on_record_key(self, _controller, _keyval, keycode, state):
+        if self.recording is None:
+            return False
+        target, _button = self.recording
+        # Named from the hardware key on the first layout with no modifiers,
+        # as Hyprland matches a bind: SHIFT + 1 is 1, not exclam.
+        found, keyval, *_ = self.get_display().translate_key(keycode, 0, 0)
+        name = Gdk.keyval_name(keyval) if found else None
+        try:
+            combo = recorded(int(state), name) if name else None
+        except ComboError:
+            combo = None
+        if combo == CANCEL:
+            self.stop_recording()
+        elif combo and not target.options.get("mouse"):
+            self.stop_recording(combo)
+        return True  # while recording, no key reaches the window's own shortcuts
+
+    def on_record_click(self, gesture, _n, _x, _y):
+        if self.recording is None or not self.recording[0].options.get("mouse"):
+            return
+        combo = clicked(int(gesture.get_current_event_state()), gesture.get_current_button())
+        if combo:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.stop_recording(combo)
+
+    def _chip(self, target, index, bind):
+        """SUPER + H, its ⋮ options menu and ×."""
+        chip = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
+        chip.append(Gtk.Button(label=bind.combo, css_classes=["monospace"], can_focus=False,
+                               tooltip_text=bind.options.get(DESCRIPTION) or None))
+        menu = Gtk.MenuButton(icon_name="view-more-symbolic", tooltip_text=f"Options for {bind.combo}",
+                              popover=Gtk.Popover(child=self._options(target, index, bind)))
+        menu.update_property([Gtk.AccessibleProperty.LABEL], [f"Options for {bind.combo}"])
+        chip.append(menu)
+        remove = Gtk.Button(icon_name="window-close-symbolic", tooltip_text=f"Remove {bind.combo}")
+        remove.update_property([Gtk.AccessibleProperty.LABEL], [f"Remove {bind.combo}"])
+        remove.connect("clicked", lambda *_: self.change_keys(lambda: self.model.remove_combo(target.lua, index)))
+        chip.append(remove)
+        return chip
+
+    def _options(self, target, index, bind):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_start=6, margin_end=6,
+                      margin_top=6, margin_bottom=6)
+        for name in FIXED:
+            if bind.options.get(name):
+                box.append(self._option_row(name, Gtk.Switch(active=True, sensitive=False,
+                                                             tooltip_text="Fixed on for this target")))
+        for name in SWITCHES:
+            switch = Gtk.Switch(active=bool(bind.options.get(name)))
+            switch.update_property([Gtk.AccessibleProperty.LABEL], [name])
+            switch.connect("notify::active",
+                           lambda w, _p, n=name: self.change_option(target.lua, index, n, w.get_active()))
+            box.append(self._option_row(name, switch))
+        entry = Gtk.Entry(text=bind.options.get(DESCRIPTION, ""), placeholder_text="description")
+        entry.update_property([Gtk.AccessibleProperty.LABEL], [DESCRIPTION])
+        entry.connect("changed", lambda w: self.change_option(target.lua, index, DESCRIPTION, w.get_text()))
+        box.append(entry)
+        kept = {n: v for n, v in bind.options.items() if n not in (*FIXED, *SWITCHES, DESCRIPTION)}
+        for name, value in sorted(kept.items()):
+            box.append(self._option_row(name, Gtk.Label(label=str(value).lower(), css_classes=["dim-label"],
+                                                        tooltip_text="Kept as read; not changed here")))
+        return box
+
+    def _option_row(self, name, widget):
+        row = Gtk.Box(spacing=12)
+        row.append(Gtk.Label(label=name, xalign=0, hexpand=True))
+        widget.set_valign(Gtk.Align.CENTER)
+        row.append(widget)
+        return row
+
+    def _add_button(self, target):
+        """+: type a combo, Enter or Add adds it, a mistake is said under the field."""
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin_start=6, margin_end=6,
+                      margin_top=6, margin_bottom=6)
+        hint = "SUPER + mouse:272" if target.options.get("mouse") else "SUPER + H"
+        entry = Gtk.Entry(placeholder_text=hint, width_chars=24)
+        entry.update_property([Gtk.AccessibleProperty.LABEL], [f"Combo for {target.label}"])
+        error = Gtk.Label(xalign=0, wrap=True, max_width_chars=30, css_classes=["error"], visible=False)
+        add = Gtk.Button(label="Add", css_classes=["suggested-action"])
+        box.append(entry)
+        box.append(error)
+        box.append(add)
+        popover = Gtk.Popover(child=box)
+        button = Gtk.MenuButton(icon_name="list-add-symbolic", valign=Gtk.Align.CENTER, popover=popover,
+                                tooltip_text=f"Add a combo to {target.label}", css_classes=["flat"])
+        button.update_property([Gtk.AccessibleProperty.LABEL], [f"Add a combo to {target.label}"])
+
+        def submit(*_):
+            try:
+                self.model.add_combo(target.lua, entry.get_text())
+            except ComboError as e:
+                error.set_label(str(e))
+                error.set_visible(True)
+                return
+            popover.popdown()
+            # Rebuilt after the popover has closed, not from inside its handler.
+            GLib.idle_add(lambda: (self.show_inspector(), self.refresh()) and False)
+
+        entry.connect("activate", submit)
+        add.connect("clicked", submit)
+        return button
+
+    def change_keys(self, edit):
+        edit()
+        self.show_inspector()
+        self.refresh()
+
+    def change_option(self, lua, index, name, value):
+        self.model.set_option(lua, index, name, value)
+        self.refresh()
 
     def _setting_group(self, setting):
         group = Adw.PreferencesGroup()
@@ -286,6 +621,10 @@ class Window(Adw.ApplicationWindow):
                 row.add_suffix(own)
             row.add_suffix(dot)
             group.add(row)
+            warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            warning_row = Gtk.ListBoxRow(child=warnings, activatable=False, selectable=False, visible=False)
+            group.add(warning_row)
+            self.workspace_warnings[r.workspace] = (warning_row, warnings)
         # The text is kept exactly as typed: it is the rule's workspace string.
         add = Adw.EntryRow(title="Add a workspace")
         add.set_tooltip_text("A workspace as a rule names it: 3, name:web, special:scratch")
@@ -376,14 +715,15 @@ class Window(Adw.ApplicationWindow):
     def show_file(self):
         text = Gtk.TextView(editable=False, monospace=True, cursor_visible=False, top_margin=12,
                             bottom_margin=12, left_margin=12, right_margin=12)
-        text.get_buffer().set_text(settings_file.write(self.cat, self.model.values(), self.model.overrides()))
+        text.get_buffer().set_text(settings_file.write(self.cat, self.model.values(), self.model.overrides(),
+                                                       self.model.binds()))
         header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Settings file", subtitle=str(self.path)))
         view = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=text, vexpand=True))
         view.add_top_bar(header)
         Adw.Dialog(child=view, content_width=720, content_height=560).present(self)
 
     def save(self):
-        lua = settings_file.write(self.cat, self.model.values(), self.model.overrides())
+        lua = settings_file.write(self.cat, self.model.values(), self.model.overrides(), self.model.binds())
         try:
             old = self.path.read_text()
         except (OSError, UnicodeDecodeError):

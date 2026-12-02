@@ -42,14 +42,25 @@ def cycle_step(chain, floating, frm, forward, wrap):
     """Cycle.hpp cycleStep(): along the Cycle, the Chain then the floating
     windows, for cycle_next."""
     return step(list(chain) + list(floating), frm, forward, wrap)
+def leave_master_its_minimum(left, right, min_master):
+    """Settings.cpp leaveMasterItsMinimum: Left and Right shrunk in
+    proportion, if needed, so Master keeps min_master_width."""
+    room, total = 1 - min_master, left + right
+    if total <= room + 1e-9:
+        return left, right
+    return left * room / total, right * room / total
 
 
 class WS:
     def __init__(s, left_width=0.25, right_width=0.25, left_rows=1, right_rows=None, fill_first="left",
-                 centre_master=False):
+                 centre_master=False, min_width=MIN_WIDTH, min_master_width=MIN_MASTER, min_row_height=MIN_ROW,
+                 step=STEP):
+        # centre_master defaults to off, unlike the plugin: the README shots
+        # and the tests/core cases ported here predate it.
         s.lw0, s.rw0 = left_width, right_width
-        # Off unless asked: the README shots and most core tests predate it.
         s.centre_master = centre_master
+        # Settings a shot may change mid-shot, as a config reload would.
+        s.min_width, s.min_master, s.min_row, s.step = min_width, min_master_width, min_row_height, step
         s.rows = {"L": left_rows, "R": right_rows}  # None = unlimited (Stack)
         s.fill_first = fill_first
         s.before_master = None  # where `focusmaster previous` last came from
@@ -68,6 +79,20 @@ class WS:
         for z in "LR":
             n = len(s.win[z])
             s.h[z] = [1 / n] * n if n else []
+
+    def set_centre_master(s, on):
+        """Workspace::centreKeptDividers: turned on, unequal kept Dividers
+        become equal, Master keeping its width."""
+        s.centre_master = on
+        if on:
+            s.dl = s.dr = (s.dl + s.dr) / 2
+
+    def config_loaded(s, persist):
+        """DividerStore::configLoaded: without persist, a reload puts the
+        Dividers back to the settings; with it, they stay. Rows are kept."""
+        if not persist:
+            s.dl = s.lw0 if s.exists("L") else 0.0
+            s.dr = s.rw0 if s.exists("R") else 0.0
 
     def has_room(s, z):
         if z == "M":
@@ -160,15 +185,29 @@ class WS:
             s.master = i
 
     # -- geometry --
+    def dividers(s):
+        """Workspace::currentDividers: the kept widths made to fit limits
+        changed since, keeping s.dl and s.dr so a looser limit brings them
+        back. A missing zone has no width."""
+        left = max(s.dl, s.min_width) if s.exists("L") else 0.0
+        right = max(s.dr, s.min_width) if s.exists("R") else 0.0
+        return leave_master_its_minimum(left, right, s.min_master)
+
     def zone_rect(s, z):
+        dl, dr = s.dividers()
         if z == "L":
-            return (0.0, 0.0, s.dl, 1.0)
+            return (0.0, 0.0, dl, 1.0)
         if z == "M":
-            return (s.dl, 0.0, 1 - s.dl - s.dr, 1.0)
-        return (1 - s.dr, 0.0, s.dr, 1.0)
+            return (dl, 0.0, 1 - dl - dr, 1.0)
+        return (1 - dr, 0.0, dr, 1.0)
+
+    def heights(s, z):
+        """RowHeights::fitted: the zone's Row heights in use, none below
+        min_row_height, or all equal when they can't all fit."""
+        return _fit(s.h[z], 1, s.min_row)
 
     def row_rect(s, z, row, heights=None):
-        hs = heights if heights is not None else s.h[z]
+        hs = heights if heights is not None else s.heights(z)
         x, _, w, _ = s.zone_rect(z)
         top = sum(hs[:row])
         return (x, top, w, hs[row])
@@ -304,27 +343,28 @@ class WS:
         min_width and min_master_width."""
         def moved(w, by, lo, hi):
             return max(w, min(w + by, hi)) if by > 0 else min(w, max(w + by, lo))
+        s.dl, s.dr = s.dividers()  # from what is shown
         if s.centre_master:
-            # Centred Master: both sides change by the step, or on Master
-            # each gives or takes half of it.
+            # The focused window's width changes by `by`: on a side both sides
+            # do, on Master each side gives or takes half of it.
             side = (s.dl + s.dr) / 2
-            s.dl = s.dr = moved(side, -by / 2 if z == "M" else by, MIN_WIDTH, (1 - MIN_MASTER) / 2)
+            s.dl = s.dr = moved(side, -by / 2 if z == "M" else by, s.min_width, (1 - s.min_master) / 2)
             return
         if z == "L":
-            s.dl = moved(s.dl, by, MIN_WIDTH, 1 - s.dr - MIN_MASTER)
+            s.dl = moved(s.dl, by, s.min_width, 1 - s.dr - s.min_master)
         elif z == "R":
-            s.dr = moved(s.dr, by, MIN_WIDTH, 1 - s.dl - MIN_MASTER)
+            s.dr = moved(s.dr, by, s.min_width, 1 - s.dl - s.min_master)
         else:
             count = int(s.exists("L")) + int(s.exists("R"))
             if count == 0:
                 return
             if by > 0:
                 if s.exists("L"):
-                    s.dl = moved(s.dl, -by / count, MIN_WIDTH, s.dl)
+                    s.dl = moved(s.dl, -by / count, s.min_width, s.dl)
                 if s.exists("R"):
-                    s.dr = moved(s.dr, -by / count, MIN_WIDTH, s.dr)
+                    s.dr = moved(s.dr, -by / count, s.min_width, s.dr)
             else:
-                share = min(-by, max(0.0, 1 - s.dl - s.dr - MIN_MASTER)) / count
+                share = min(-by, max(0.0, 1 - s.dl - s.dr - s.min_master)) / count
                 if s.exists("L"):
                     s.dl += share
                 if s.exists("R"):
@@ -336,38 +376,38 @@ class WS:
         z = s.zone_of(i)
         if z not in ("L", "R") or len(s.h[z]) < 2:
             return
-        hs, n, row = list(s.h[z]), len(s.h[z]), s.win[z].index(i)
+        hs, n, row = s.heights(z), len(s.h[z]), s.win[z].index(i)
+        if n * s.min_row > 1 + 1e-9:
+            return  # crowded: the Rows share the height equally
         h = hs[row]
         if by > 0:
-            grown = h + max(0.0, min(by, 1 - h - (n - 1) * MIN_ROW))
+            grown = h + max(0.0, min(by, 1 - h - (n - 1) * s.min_row))
         else:
-            grown = h - max(0.0, min(-by, h - MIN_ROW))
-        rest = _fit(hs[:row] + hs[row + 1:], 1 - grown, MIN_ROW)
+            grown = h - max(0.0, min(-by, h - s.min_row))
+        rest = _fit(hs[:row] + hs[row + 1:], 1 - grown, s.min_row)
         s.h[z] = rest[:row] + [grown] + rest[row:]
 
     def narrower_master(s):
-        s.resize("M", -STEP)
+        s.resize("M", -s.step)
 
-    def _centred_drag(s, side):
-        """Workspace::moveDivider with Centred Master: the other Divider
-        mirrors the grabbed one. `side` is the grabbed side's new width, from
-        a press with the Dividers centred, as with Centred Master they are."""
-        s.dl = s.dr = max(MIN_WIDTH, min(side, (1 - MIN_MASTER) / 2))
+    def _mirrored(s, side):
+        """Centred Master: the grabbed Divider follows, the other mirrors it."""
+        s.dl = s.dr = max(s.min_width, min(side, (1 - s.min_master) / 2))
 
     def move_left_divider(s, at, by):
         if s.centre_master:
-            return s._centred_drag(at + by)
-        s.dl = max(MIN_WIDTH, min(at + by, 1 - MIN_MASTER - s.dr))
+            return s._mirrored(at + by)
+        s.dl = max(s.min_width, min(at + by, 1 - s.min_master - s.dividers()[1]))
 
     def move_right_divider(s, at, by):
         """`by` is the cursor's move: right makes the Right zone narrower."""
         if s.centre_master:
-            return s._centred_drag(at - by)
-        s.dr = max(MIN_WIDTH, min(at - by, 1 - MIN_MASTER - s.dl))
+            return s._mirrored(at - by)
+        s.dr = max(s.min_width, min(at - by, 1 - s.min_master - s.dividers()[0]))
 
     def move_edge(s, z, at, edge, by):
         a, b = at[edge - 1], at[edge]
-        by = max(MIN_ROW - a, min(by, b - MIN_ROW))
+        by = max(s.min_row - a, min(by, b - s.min_row))
         hs = list(at)
         hs[edge - 1] = a + by
         hs[edge] = b - by

@@ -4,14 +4,14 @@ an empty zone moves the window in. A highlight shows where it lands. Loops:
 the third drop puts every window back."""
 import timeline as tl
 from model import WS
-from timeline import Space, already_open, at_frac, caption, cursor, cursor_alpha, dnd, hold, move_cursor, spaces
+from timeline import Space, opened, at_frac, caption, cursor, cursor_alpha, dnd, hold, move_cursor, spaces
 
 tl.show_keys = False
 tl.text_scale = 1.7
 ws = WS(left_width=0.2, right_width=0.2)  # 1 Master, 2 Left (one Row), 3 4 the Stack
 sp = spaces["1"] = Space("1", ws)
 sp.visible = True
-already_open(sp, (1, 2, 3, 4), focus=2)
+opened(sp, (1, 2, 3, 4), focus=2)
 HOME = at_frac(0.1, 0.35)  # on A, in Left
 cursor.set(HOME)
 cursor_alpha.set(1.0)

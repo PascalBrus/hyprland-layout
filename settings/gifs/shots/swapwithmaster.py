@@ -4,14 +4,14 @@ after it in Fill order. master and child choose where focus goes after.
 Loops: four swaps put both windows and focus back."""
 import timeline as tl
 from model import WS
-from timeline import Space, already_open, caption, hold, retile, set_focus, spaces
+from timeline import Space, opened, caption, hold, retile, set_focus, spaces
 
 tl.show_keys = False
 tl.text_scale = 1.7
 ws = WS()  # 1 Master, 2 Left, 3 the Stack
 sp = spaces["1"] = Space("1", ws)
 sp.visible = True
-already_open(sp, (1, 2, 3), focus=1, badges="BAC")
+opened(sp, (1, 2, 3), focus=1, badges="BAC")
 
 
 def swap(label, code, mode):

@@ -3,14 +3,14 @@ gets one step taller or shorter and the zone's other Rows give way. Loops:
 two steps taller, two back."""
 import timeline as tl
 from model import STEP, WS
-from timeline import Space, already_open, at_frac, caption, hold, retile, show_tags, shown_rect, spaces
+from timeline import Space, opened, at_frac, caption, hold, retile, show_tags, shown_rect, spaces
 
 tl.show_keys = False
 tl.text_scale = 1.7
 ws = WS()  # 1 Master, 2 Left, 3 4 5 the Stack
 sp = spaces["1"] = Space("1", ws)
 sp.visible = True
-already_open(sp, (1, 2, 3, 4, 5), focus=4)
+opened(sp, (1, 2, 3, 4, 5), focus=4)
 
 
 def height_tags():

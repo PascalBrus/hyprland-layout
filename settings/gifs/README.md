@@ -43,7 +43,7 @@ The hook also fails on an app GIF over 705 KB; `build.sh` won't stamp one.
 
 | File | What it is |
 |---|---|
-| `model.py` | The layout rules from `src/core`: Fill order, Row limits and missing zones, Row heights, the Chain and the Cycle with their loops, focus and swap by direction, moves, the Master messages, Divider and Row-edge clamps, Centred Master, keyboard resize, drop and add area |
+| `model.py` | The layout rules from `src/core`: Fill order, Row limits and missing zones, Row heights, the Chain and the Cycle with their loops, focus and swap by direction, moves, the Master messages, Divider and Row-edge clamps, keyboard resize, drop and add area, Centred Master, limits changed live, and what a reload does with `persist` on or off. `WS` takes `centre_master=False` by default, unlike the plugin: the README shots predate it |
 | `test_model.py` | Checks the model against `tests/core` expectations: `python3 settings/gifs/test_model.py` |
 | `timeline.py` | The engine: tweens, captions, keycaps, cursor, value labels, floating windows, workspace switches |
 | `render.py` | Draws the frames: `python3 render.py shot.pkl frames/` |
@@ -55,8 +55,6 @@ What isn't faithful to a live session:
 
 - Gaps are about twice the real ones at the README's scale. The border gradient and rounding are made up.
 - Workspace switches slide horizontally. A window's open and close have no keycap.
-- Centred Master is off in `model.py` unless a shot turns it on (`WS(centre_master=True)`), as most
-  `tests/core` cases do; the dispatcher shots that resize turn it on, as threecol's default is.
 - A floating window's own size is fixed (`FLOAT_SIZE` in `timeline.py`).
 - Terminal text is made up and holds nothing personal.
 - `hyprctl reload` isn't shown: it re-places windows until #37 is fixed.

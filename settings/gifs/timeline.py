@@ -270,7 +270,8 @@ def snapshot(t):
         out["indicator"] = dict(rect=indicator.get(t), alpha=ia)
     for c in captions:
         t1 = c["t1"]
-        a_in = min(1.0, max(0.0, (t - c["t0"] - 0.12) / 0.25))
+        # A caption from the first frame is there at once, so a loop doesn't blink.
+        a_in = 1.0 if c["t0"] == 0 else min(1.0, max(0.0, (t - c["t0"] - 0.12) / 0.25))
         a_out = 1.0 if t1 is None else min(1.0, max(0.0, 1 - (t - t1) / 0.18))
         if t < c["t0"] or a_out <= 0:
             continue
@@ -316,22 +317,6 @@ def fill(sp, ids, gap, badges=False):
     for n, i in enumerate(ids, 1):
         open_win(sp, i, badge=str(n) if badges else None)
         hold(gap)
-
-
-def already_open(sp, ids, focus=None, badges=None):
-    """Opens windows `ids` on sp as they are on the first frame of an app GIF:
-    no open animation, so the loop starts where it ends. `badges` labels
-    them, in the same order."""
-    for n, i in enumerate(ids):
-        open_win(sp, i, badge=badges[n] if badges else None)
-    for i in ids:
-        w = wins[i]
-        w.alpha.set(1.0)
-        w.scale.set(1.0)
-        w.rect.set(w.rect.b)
-    set_focus(focus)
-    for i in ids:
-        wins[i].focus.set(1.0 if i == focus else 0.0)
 
 
 def shown_rect(i):
@@ -421,6 +406,60 @@ def fade_out(name, dur=0.5):
             w.alpha.to(0.0, T, dur, in_out_cubic)
             w.scale.to(0.94, T, dur, in_out_cubic)
     hold(dur + 0.25)
+
+
+def opened(sp, ids, focus=None, badges=None):
+    """Opens windows `ids` on sp, already in place on the first frame, so an
+    app GIF's loop starts with them. `focus` is focused from the first frame
+    on; `badges` labels the windows, in the same order."""
+    for n, i in enumerate(ids):
+        open_win(sp, i, badge=badges[n] if badges else None)
+    for i in ids:
+        w = wins[i]
+        w.alpha.set(1.0)
+        w.scale.set(1.0)
+        w.rect.set(w.rect.b)
+    set_focus(focus)
+    if focus is not None:
+        for i in ids:
+            wins[i].focus.set(1.0 if i == focus else 0.0)
+
+
+def _at_limit(v, shown, lo):
+    """At the limit, once the tiles have caught up with the model."""
+    return abs(v - lo) < 1e-6 and abs(shown - v) < 0.005
+
+
+def width_tags(ws, y=0.45, names=("left_width", "Master", "right_width"), say_limit=True):
+    """Value labels for show_tags(): each zone's width as drawn this frame,
+    amber at min_width or min_master_width, which `say_limit` names."""
+    def fn():
+        out = []
+        for z, name in zip("LMR", names):
+            i = ws.master if z == "M" else (ws.win[z][0] if ws.win[z] else None)
+            if i is None:
+                continue
+            x, _, w, _ = shown_rect(i)
+            lo, limit = (ws.min_master, "min_master_width") if z == "M" else (ws.min_width, "min_width")
+            warn = _at_limit(ws.zone_rect(z)[2], w, lo)
+            text = f"{name} {w:.2f}".strip() + (f" = {limit}" if warn and say_limit else "")
+            out.append(dict(text=text, pos=at_frac(x + w / 2, y), warn=warn))
+        return out
+    return fn
+
+
+def row_tags(ws, z, say_limit=True):
+    """Value labels for show_tags(): each Row's height in side zone z,
+    amber at min_row_height, which `say_limit` names."""
+    def fn():
+        out = []
+        for r, i in enumerate(ws.win[z]):
+            x, y, w, h = shown_rect(i)
+            warn = _at_limit(ws.row_rect(z, r)[3], h, ws.min_row)
+            out.append(dict(text=f"{h:.2f}" + (" = min_row_height" if warn and say_limit else ""),
+                            pos=at_frac(x + w / 2, y + h / 2), warn=warn))
+        return out
+    return fn
 
 
 def save(path=None):

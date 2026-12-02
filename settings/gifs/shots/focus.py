@@ -4,14 +4,14 @@ the Chain, up and down a side zone's Rows, and both loop at the ends. Loops:
 focus ends where it starts, on Left."""
 import timeline as tl
 from model import WS
-from timeline import Space, already_open, caption, hold, set_focus, spaces
+from timeline import Space, opened, caption, hold, set_focus, spaces
 
 tl.show_keys = False
 tl.text_scale = 1.7
 ws = WS()  # 1 Master, 2 Left, 3 4 5 the Stack: Chain 2, 1, 3, 4, 5
 sp = spaces["1"] = Space("1", ws)
 sp.visible = True
-already_open(sp, (1, 2, 3, 4, 5), focus=2)
+opened(sp, (1, 2, 3, 4, 5), focus=2)
 
 
 def focus(d, wrap=True):

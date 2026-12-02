@@ -78,6 +78,45 @@ def test_narrowing_the_stack_stops_at_the_minimum_width():
     near(ws.rect_of(3), px(4608, 0, 512, 1440))
 
 
+def test_a_resize_stops_at_a_raised_master_minimum():
+    ws = filled(WS(right_width=0.3, min_master_width=0.3), 3)
+    ws.resize("L", 0.3)  # stops where Master is 0.3
+    near(ws.rect_of(2), px(0, 0, 2048, 1440))
+    near(ws.rect_of(1), px(2048, 0, 1536, 1440))
+
+
+def test_a_raised_min_width_widens_a_resized_side_to_it():
+    ws = filled(WS(step=0.15), 3)
+    ws.resize("R", -ws.step)  # Stack 0.25 -> 0.10
+    ws.min_width = 0.15
+    near(ws.rect_of(1), px(1280, 0, 3072, 1440))
+    near(ws.rect_of(3), px(4352, 0, 768, 1440))
+
+
+def test_a_raised_master_minimum_shrinks_resized_dividers_in_proportion_until_it_is_loosened():
+    ws = filled(WS(), 3)
+    ws.resize("L", 0.05)  # Left 0.25 -> 0.30
+    ws.min_master = 0.6  # Left and Stack share 0.4, as 0.30 : 0.25
+    left, stack = 5120 * 0.4 * 0.30 / 0.55, 5120 * 0.4 * 0.25 / 0.55
+    near(ws.rect_of(2), px(0, 0, left, 1440))
+    near(ws.rect_of(1), px(left, 0, 3072, 1440))
+    near(ws.rect_of(3), px(5120 - stack, 0, stack, 1440))
+    ws.min_master = 0.2
+    near(ws.rect_of(2), px(0, 0, 1536, 1440))
+    near(ws.rect_of(3), px(3840, 0, 1280, 1440))
+
+
+def test_a_resize_under_a_raised_min_width_starts_from_what_is_shown():
+    ws = filled(WS(step=0.15), 3)
+    ws.resize("R", -ws.step)  # Stack 0.25 -> 0.10
+    ws.min_width, ws.step = 0.15, 0.05  # Stack shown at 0.15
+    ws.resize("L", ws.step)  # Left 0.25 -> 0.30, from what is shown
+    ws.min_width = 0.10
+    # The resize saved the Stack at 0.15: loosening the limit no longer brings 0.10 back.
+    near(ws.rect_of(2), px(0, 0, 1536, 1440))
+    near(ws.rect_of(3), px(4352, 0, 768, 1440))
+
+
 # RowLimitTest: Row heights ----------------------------------------------------
 def test_taller_grows_the_row_and_the_others_give_way_in_proportion():
     ws = filled(WS(left_rows=3), 4)  # 2, 3 and 4 share Left, 480 px each
@@ -93,6 +132,28 @@ def test_shorter_stops_at_the_minimum_row_height():
         ws.resize_row(2, -0.05)
     near(ws.rect_of(2), px(0, 0, 1280, 144))
     near(ws.rect_of(3), px(0, 144, 1280, 1296))
+
+
+def test_a_crowded_stack_shares_the_height_equally_and_the_proportions_come_back():
+    ws = filled(WS(min_row_height=0.3), 4)  # 0.3 is 432 px: three Rows fit, four don't
+    ws.resize_row(3, ws.step)  # 792 / 648
+    ws.add(5)  # 528 / 432 / 480
+    ws.add(6)  # the Stack always takes another window
+    for i in (3, 4, 5, 6):
+        assert math.isclose(ws.rect_of(i)[3], 360 / H), ws.rect_of(i)
+    ws.remove(6)
+    near(ws.rect_of(3), px(3840, 0, 1280, 528))
+    near(ws.rect_of(4), px(3840, 528, 1280, 432))
+    near(ws.rect_of(5), px(3840, 960, 1280, 480))
+
+
+def test_a_raised_min_row_height_lifts_a_short_row_until_it_is_loosened():
+    ws = filled(WS(), 4)
+    ws.move_edge("R", list(ws.h["R"]), 1, -0.4)  # 144 / 1296
+    ws.min_row = 0.25
+    near(ws.rect_of(3), px(3840, 0, 1280, 360))
+    ws.min_row = 0.10
+    near(ws.rect_of(3), px(3840, 0, 1280, 144))
 
 
 # MouseResizeTest -------------------------------------------------------------
@@ -332,47 +393,77 @@ def test_cycle_without_wrap_stops_at_the_last_floating_window_and_the_chains_sta
 
 
 
-# CentredMasterTest: a 1000 px wide area, so widths are thousandths -----------
-def widths(ws):
-    return (ws.rect_of(2)[2], ws.rect_of(1)[2], ws.rect_of(3)[2])
+# CentredMasterTest: a 1000x1000 area, so a width of 250 px is 0.25 ------------
+def centred_widths(ws, left, master, right):
+    """Left, Master and Right widths as fractions, from windows 2, 1 and 3."""
+    near((ws.rect_of(2)[2], ws.rect_of(1)[2], ws.rect_of(3)[2]), (left, master, right))
 
 
-def test_centred_a_step_on_left_widens_both_sides_and_on_master_moves_each_divider_half_a_step():
+def test_centred_master_a_step_on_left_widens_both_sides():
     ws = filled(WS(centre_master=True), 3)
     ws.resize("L", 0.05)
-    near(widths(ws), (0.30, 0.40, 0.30))
-    ws.reset()
+    centred_widths(ws, 0.3, 0.4, 0.3)
+
+
+def test_centred_master_a_step_on_right_or_master_moves_both_dividers():
+    ws = filled(WS(centre_master=True), 3)
     ws.resize("R", -0.05)
-    near(widths(ws), (0.20, 0.60, 0.20))
+    centred_widths(ws, 0.2, 0.6, 0.2)
     ws.reset()
-    ws.resize("M", 0.05)
-    near(widths(ws), (0.225, 0.55, 0.225))
+    ws.resize("M", 0.05)  # each Divider half a step
+    centred_widths(ws, 0.225, 0.55, 0.225)
 
 
-def test_centred_both_dividers_stop_together_at_min_width_and_min_master_width():
+def test_centred_master_steps_stop_together_at_min_width_and_min_master_width():
     ws = filled(WS(centre_master=True), 3)
     ws.resize("L", -0.2)
-    near(widths(ws), (0.10, 0.80, 0.10))
+    centred_widths(ws, 0.1, 0.8, 0.1)
     ws.reset()
     ws.resize("M", -0.2)
     ws.resize("M", -0.2)
-    near(widths(ws), (0.40, 0.20, 0.40))
+    centred_widths(ws, 0.4, 0.2, 0.4)
 
 
-def test_centred_a_drag_stops_both_dividers_together_and_follows_again_when_the_cursor_comes_back():
+def test_centred_master_a_drag_stops_both_dividers_together_and_follows_again():
     ws = filled(WS(centre_master=True), 3)
-    ws.move_left_divider(0.25, 0.30)
-    near(widths(ws), (0.40, 0.20, 0.40))
-    ws.move_left_divider(0.25, 0.05)
-    near(widths(ws), (0.30, 0.40, 0.30))
-    ws.move_left_divider(0.25, -0.25)
-    near(widths(ws), (0.10, 0.80, 0.10))
+    at = ws.dl
+    ws.move_left_divider(at, 0.3)  # past Master's 200 px
+    centred_widths(ws, 0.4, 0.2, 0.4)
+    ws.move_left_divider(at, 0.05)
+    centred_widths(ws, 0.3, 0.4, 0.3)
+    ws.move_left_divider(at, -0.25)  # past min_width
+    centred_widths(ws, 0.1, 0.8, 0.1)
 
 
-def test_centred_dragging_a_right_window_mirrors_the_other_divider():
+def test_centred_master_dragging_a_right_window_mirrors_the_other_divider():
     ws = filled(WS(centre_master=True), 3)
-    ws.move_right_divider(0.25, 0.10)
-    near(widths(ws), (0.15, 0.70, 0.15))
+    ws.move_right_divider(ws.dr, 0.1)
+    centred_widths(ws, 0.15, 0.7, 0.15)
+
+
+def test_centred_master_turned_on_centres_kept_dividers_and_replaces_them():
+    ws = filled(WS(), 3)
+    ws.resize("L", 0.05)  # 300 | 450 | 250
+    ws.set_centre_master(True)
+    centred_widths(ws, 0.275, 0.45, 0.275)
+    ws.set_centre_master(False)  # turned off again, the old ones don't come back
+    centred_widths(ws, 0.275, 0.45, 0.275)
+
+
+# DividerStoreTest: what a config reload does to resized Dividers --------------
+def test_with_persist_a_reload_keeps_the_dividers_in_use():
+    ws = filled(WS(), 3)
+    ws.resize("L", 0.05)
+    ws.config_loaded(persist=True)
+    near(ws.rect_of(2), px(0, 0, 1536, 1440))
+
+
+def test_without_persist_every_reload_resets_the_dividers():
+    ws = filled(WS(left_width=0.3), 3)
+    ws.resize("L", 0.05)
+    ws.config_loaded(persist=False)
+    near(ws.rect_of(2), px(0, 0, 1536, 1440))
+    near(ws.rect_of(3), RIGHT_ZONE)
 
 
 if __name__ == "__main__":

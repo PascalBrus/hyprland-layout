@@ -3,14 +3,14 @@ focused window swaps with the one focus would go to, and focus stays on it.
 Past the Chain's end it loops. Loops: the swaps are undone in reverse."""
 import timeline as tl
 from model import WS
-from timeline import Space, already_open, caption, hold, retile, spaces
+from timeline import Space, opened, caption, hold, retile, spaces
 
 tl.show_keys = False
 tl.text_scale = 1.7
 ws = WS()  # 1 Master, 2 Left, 3 4 the Stack
 sp = spaces["1"] = Space("1", ws)
 sp.visible = True
-already_open(sp, (1, 2, 3, 4), focus=2, badges="BACD")
+opened(sp, (1, 2, 3, 4), focus=2, badges="BACD")
 
 
 def swap(d, code):

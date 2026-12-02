@@ -3,14 +3,14 @@ the grabbed point follows the cursor. With Centred Master, on by default,
 the other Divider mirrors it. Loops: each drag goes back where it began."""
 import timeline as tl
 from model import WS
-from timeline import Space, already_open, at_frac, caption, cursor, cursor_alpha, hold, mouse_drag, move_cursor, spaces
+from timeline import Space, opened, at_frac, caption, cursor, cursor_alpha, hold, mouse_drag, move_cursor, spaces
 
 tl.show_keys = False
 tl.text_scale = 1.7
 ws = WS(centre_master=True)  # 1 Master, 2 Left, 3 4 the Stack
 sp = spaces["1"] = Space("1", ws)
 sp.visible = True
-already_open(sp, (1, 2, 3, 4), focus=2)
+opened(sp, (1, 2, 3, 4), focus=2)
 HOME = at_frac(0.2, 0.3)  # in Left, near Left|Master
 cursor.set(HOME)
 cursor_alpha.set(1.0)

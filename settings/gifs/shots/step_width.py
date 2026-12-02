@@ -3,14 +3,14 @@ gets one step wider or narrower. With Centred Master, on by default, both
 sides change together. Loops: two steps wider, two back."""
 import timeline as tl
 from model import STEP, WS
-from timeline import Space, already_open, at_frac, caption, hold, retile, show_tags, shown_rect, spaces
+from timeline import Space, opened, at_frac, caption, hold, retile, show_tags, shown_rect, spaces
 
 tl.show_keys = False
 tl.text_scale = 1.7
 ws = WS(centre_master=True)  # 1 Master, 2 Left, 3 4 the Stack
 sp = spaces["1"] = Space("1", ws)
 sp.visible = True
-already_open(sp, (1, 2, 3, 4), focus=2)
+opened(sp, (1, 2, 3, 4), focus=2)
 
 
 def width_tags():

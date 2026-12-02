@@ -5,14 +5,14 @@ staying on it, and the Chain's end loops to its start. Loops: the swaps are
 undone in reverse."""
 import timeline as tl
 from model import WS
-from timeline import Space, already_open, caption, hold, retile, spaces
+from timeline import Space, opened, caption, hold, retile, spaces
 
 tl.show_keys = False
 tl.text_scale = 1.7
 ws = WS()  # 1 Master, 2 Left, 3 the Stack: Chain 2, 1, 3
 sp = spaces["1"] = Space("1", ws)
 sp.visible = True
-already_open(sp, (1, 2, 3), focus=2, badges="BAC")
+opened(sp, (1, 2, 3), focus=2, badges="BAC")
 
 
 def swap(forward, code):
