@@ -93,7 +93,7 @@ The graphical program, `threecol-settings`, for setting every threecol setting, 
 _Avoid_: GUI, visual manager, configurator, overlay
 
 **Settings file**:
-The one config file the Settings app writes and owns, loaded after the user's own config so its values win. The user's hand-written files are never changed by the Settings app.
+The one config file the Settings app writes and owns, loaded after the user's own config so its values win. The user's hand-written files are never changed by the Settings app, except for the one line that loads the Settings file, and only with the user's consent.
 _Avoid_: generated file, generated config, managed file
 
 **Bind target**:
