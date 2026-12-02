@@ -211,7 +211,7 @@ def reimport():
 
 @check
 def real_config():
-    """The author's own config opens and imports without error; nothing is written there."""
+    """The author's own config opens and imports without error, its binds included; nothing is written there."""
     if os.path.exists(REAL_FILE):
         expect(False, f"{REAL_FILE} exists: not a first start, skipped")
         return
@@ -219,12 +219,19 @@ def real_config():
     n.extra("")
     n.reload()
     app = launch(REAL, "left_width")
-    got = labels(app)
-    expect("Saved" in got, f"the real config's import differs from the defaults: {got[:8]}")
+    # Since #112 the binds are imported too: the config's binds for the
+    # dispatchers are unsaved changes, and its function binds and binds in
+    # loops are listed in Couldn't import, as lua_import finds them.
+    sys.path.insert(0, os.path.join(n.REPO, "settings"))
+    import catalogue, lua_import
+    found = lua_import.read(catalogue.load(), REAL)
     couldnt = [b.get_name() for b in find(app, role(Atspi.Role.BUTTON)) if b.get_name().startswith("Couldn't import")
                and app105.showing(b)]
-    expect(couldnt == [], f"Couldn't import on the real config: {couldnt}")
-    expect(not sensitive(button(app, "Save")), "Save is enabled on the real config")
+    want = [f"Couldn't import ({len(found.couldnt)})"] if found.couldnt else []
+    expect(couldnt == want, f"Couldn't import on the real config: {couldnt}, want {want}")
+    got = labels(app)
+    dirty = any(b.target for b in found.binds)
+    expect(("Unsaved changes" if dirty else "Saved") in got, f"the real config's import: {got[:8]}")
     quit_app()
     expect(not os.path.exists(REAL_FILE), f"{REAL_FILE} was written")
 
