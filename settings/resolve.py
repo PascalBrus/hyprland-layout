@@ -49,6 +49,7 @@ class RuleWarning:
     workspace: str | None  # whose layout_opts caused it; None: the globals
     settings: tuple[str, ...]  # every setting involved
     fix: tuple[tuple[str, object], ...]  # setting -> what threecol uses instead
+    found: tuple[tuple[str, object], ...] = ()  # setting -> its value when the rule ran
 
 
 @dataclass
@@ -63,7 +64,8 @@ def resolve(values: dict, opts: dict, workspace: str | None = None) -> Resolved:
     r = Resolved(v)
 
     def warn(rule, caused_by_opts, settings, fix):
-        r.warnings.append(RuleWarning(rule, workspace if caused_by_opts else None, settings, fix))
+        found = tuple((name, v[name]) for name in settings)
+        r.warnings.append(RuleWarning(rule, workspace if caused_by_opts else None, settings, fix, found))
 
     for rule in (_centre_needs_sides, _centre_equal_widths, _widths_fit, _row_limits_fit):
         rule(v, own, warn)
@@ -81,6 +83,38 @@ def warnings(values: dict, overrides: dict) -> list[RuleWarning]:
         if opts:
             out += [w for w in resolve(values, opts, ws).warnings if w.workspace or w not in out]
     return out
+
+
+def describe(warning: RuleWarning, labels: dict) -> str:
+    """The warning in the app's words, naming settings by their labels. The
+    plugin's own wording differs; only the values must match."""
+    found = dict(warning.found)
+
+    def named(name):
+        return f"{labels[name]} {text_of(found[name])}"
+
+    rule, first = warning.rule, warning.settings[0]
+    if rule == CENTRE_NEEDS_SIDES:
+        zones = " and ".join(labels[name] for name in warning.settings[1:])
+        text = f"{labels['centre_master']} needs both side zones, but {zones} {'are' if ' and ' in zones else 'is'} 0."
+    elif rule == CENTRE_EQUAL_WIDTHS:
+        text = (f"{labels['centre_master']} needs equal side widths, but {labels['left_width']} is "
+                f"{text_of(found['left_width'])} and {labels['right_width']} is {text_of(found['right_width'])}.")
+    elif rule == MIN_WIDTH:
+        text = f"{named(first)} is below {named('min_width')}."
+    elif rule == MIN_MASTER_WIDTH:
+        sides = " and ".join(labels[name] for name in warning.settings[:-1])
+        text = f"{sides} leave{'' if ' and ' in sides else 's'} Master less than {named('min_master_width')}."
+    else:
+        text = f"{named(first)} doesn't fit {named('min_row_height')}."
+    if warning.workspace is None:
+        return text
+    return f"{workspace_title(warning.workspace)}: {text}"
+
+
+def workspace_title(workspace: str) -> str:
+    """How the app names a workspace: Workspace 3, name:web."""
+    return f"Workspace {workspace}" if workspace.isdigit() else workspace
 
 
 def apply_fix(model, warning: RuleWarning) -> None:

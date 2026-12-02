@@ -5,7 +5,7 @@ import pytest
 
 from catalogue import load
 from model import Model
-from resolve import CENTRE_EQUAL_WIDTHS, MIN_WIDTH, apply_fix, fix_label, resolve, warnings
+from resolve import CENTRE_EQUAL_WIDTHS, MIN_WIDTH, apply_fix, describe, fix_label, resolve, warnings
 
 CAT = load()
 CASES = json.loads((Path(__file__).parents[2] / "tests" / "resolve_cases.json").read_text())["cases"]
@@ -111,3 +111,25 @@ def test_every_rule_offers_a_fix_that_clears_it(values, label):
 
     assert _model_warnings(m) == []
     assert fix_label(w) == label
+
+
+# ── what a warning says ──
+
+LABELS = {s.name: s.label for s in CAT.settings}
+
+
+@pytest.mark.parametrize("values, overrides, text", [
+    ({"left_rows": 0}, {}, "Centred Master needs both side zones, but Left Row limit is 0."),
+    ({"left_width": 0.2, "right_width": 0.3}, {},
+     "Centred Master needs equal side widths, but Left width is 0.2 and Right width is 0.3."),
+    ({"centre_master": False, "min_width": 0.3, "left_width": 0.3, "right_width": 0.3}, {"3": {"left_width": 0.2}},
+     "Workspace 3: Left width 0.2 is below Smallest side width 0.3."),
+    ({"centre_master": False, "left_width": 0.5, "right_width": 0.4}, {},
+     "Left width and Right width leave Master less than Smallest Master width 0.2."),
+    ({"min_row_height": 0.3, "left_rows": 5}, {}, "Left Row limit 5 doesn't fit Smallest Row height 0.3."),
+])
+def test_a_warning_names_its_settings_by_label(values, overrides, text):
+    m = Model(CAT, values, overrides)
+    [w] = _model_warnings(m)
+
+    assert describe(w, LABELS) == text
