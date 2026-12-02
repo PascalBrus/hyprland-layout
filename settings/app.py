@@ -24,7 +24,7 @@ import settings_file  # noqa: E402
 from config_locate import settings_path  # noqa: E402
 from controls import control  # noqa: E402
 from gif_view import gif_view  # noqa: E402
-from keys import DESCRIPTION, FIXED, SWITCHES, ComboError  # noqa: E402
+from keys import CANCEL, DESCRIPTION, FIXED, SWITCHES, ComboError, clicked, recorded  # noqa: E402
 from model import Model, text_of  # noqa: E402
 from per_workspace import rows as workspace_rows, scope_note  # noqa: E402
 from search import hits  # noqa: E402
@@ -85,6 +85,10 @@ class Window(Adw.ApplicationWindow):
         self.selected = self.entries.get(select, self.cat.settings[0])
         self.expanded = {group: True for group in self.cat.groups}  # for the session
         self.searching = False
+        self.key_mode = "type"  # the Keys group's Record / Type switch, for the session
+        self.recording = None  # (target, its record button) while one records
+        self.grab = hypr.KeyGrab([], None)
+        self._record_controllers()
 
         self.save_action = Gio.SimpleAction.new("save", None)
         self.save_action.connect("activate", lambda *_: self.save())
@@ -224,6 +228,8 @@ class Window(Adw.ApplicationWindow):
 
     def show_inspector(self):
         entry = self.selected
+        if self.recording:
+            self.stop_recording()  # its button is about to go
         self.workspace_widgets = {}
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=18, margin_end=18,
                       margin_top=18, margin_bottom=18)
@@ -284,12 +290,23 @@ class Window(Adw.ApplicationWindow):
 
     def _keys_group(self, dispatcher):
         group = Adw.PreferencesGroup(title="Keys")
-        record = Gtk.ToggleButton(label="Record", sensitive=False, tooltip_text="Record comes in a later version")
-        typed = Gtk.ToggleButton(label="Type", active=True, group=record)
+        self.grab = hypr.key_grab(os.getpid())
+        recording = self.key_mode == "record" and not self.grab.blocked
+        record = Gtk.ToggleButton(label="Record", active=recording,
+                                  tooltip_text="Press a combo to add it, even one Hyprland already binds")
+        typed = Gtk.ToggleButton(label="Type", active=not recording, group=record)
+        record.connect("toggled", lambda w: self.set_key_mode("record" if w.get_active() else "type"))
         mode = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
         mode.append(record)
         mode.append(typed)
         group.set_header_suffix(mode)
+        if self.grab.blocked:
+            record.set_sensitive(False)
+            record.set_tooltip_text(f"Record can't work: {self.grab.blocked}")
+            group.set_description(f"Record can't catch keys: {self.grab.blocked}. Type the combo instead.")
+        elif recording and self.grab.reserved:
+            group.set_description("Reserved: Hyprland runs these even while Record is on (dont_inhibit), "
+                                  "so Type them: " + ", ".join(self.grab.reserved))
         for target in dispatcher.targets:
             row = Adw.ActionRow(title=target.label, subtitle=target.lua, use_markup=False,
                                 subtitle_selectable=True)
@@ -300,9 +317,98 @@ class Window(Adw.ApplicationWindow):
             if not self.model.combos(target.lua):
                 chips.append(Gtk.Label(label="no keys", css_classes=["dim-label"]))
             row.add_suffix(chips)
-            row.add_suffix(self._add_button(target))
+            row.add_suffix(self._record_button(target) if recording else self._add_button(target))
             group.add(row)
         return group
+
+    def set_key_mode(self, mode):
+        if mode == self.key_mode:
+            return
+        self.stop_recording()
+        self.key_mode = mode
+        # Rebuilt after the toggle's handler, not from inside it.
+        GLib.idle_add(lambda: self.show_inspector() and False)
+
+    # ── Record mode ──────────────────────────────────────────────────────
+    #
+    # While a target records, the window inhibits Hyprland's shortcuts
+    # (keyboard-shortcuts-inhibit), so a combo Hyprland binds reaches the app
+    # instead of running. It is restored as soon as recording stops: on a
+    # combo, on Esc, on a second press of the button, or when the window
+    # loses focus. The inhibitor belongs to the window's own surface, so the
+    # record button sits in the window and not in a popover.
+
+    def _record_button(self, target):
+        mouse = bool(target.options.get("mouse"))
+        tip = (f"Record a combo for {target.label}: click with a modifier held" if mouse
+               else f"Record a combo for {target.label}: press it, Esc cancels")
+        button = Gtk.ToggleButton(icon_name="media-record-symbolic", valign=Gtk.Align.CENTER,
+                                  tooltip_text=tip, css_classes=["flat"])
+        button.update_property([Gtk.AccessibleProperty.LABEL], [f"Record a combo for {target.label}"])
+        button.connect("toggled", lambda w: self.start_recording(target, w) if w.get_active()
+                       else self.stop_recording())
+        return button
+
+    def _record_controllers(self):
+        """Window-wide, in the capture phase: while recording they see every key and click first."""
+        keys = Gtk.EventControllerKey(propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        keys.connect("key-pressed", self.on_record_key)
+        self.add_controller(keys)
+        clicks = Gtk.GestureClick(button=0, propagation_phase=Gtk.PropagationPhase.CAPTURE)
+        clicks.connect("pressed", self.on_record_click)
+        self.add_controller(clicks)
+        self.connect("notify::is-active", lambda *_: self.is_active() or self.stop_recording())
+
+    def start_recording(self, target, button):
+        if self.recording and self.recording[1] is not button:
+            self.stop_recording()
+        self.recording = (target, button)
+        self.get_surface().inhibit_system_shortcuts(None)
+        button.set_icon_name("media-playback-stop-symbolic")
+
+    def stop_recording(self, combo=None):
+        """Stop recording and restore Hyprland's shortcuts; add `combo` if one was recorded."""
+        if self.recording is None:
+            return
+        target, button = self.recording
+        self.recording = None
+        self.get_surface().restore_system_shortcuts()
+        button.set_active(False)
+        button.set_icon_name("media-record-symbolic")
+        if combo is None:
+            return
+        try:
+            self.model.add_combo(target.lua, combo)
+        except ComboError as e:
+            self.toasts.add_toast(Adw.Toast(title=str(e)))
+            return
+        GLib.idle_add(lambda: (self.show_inspector(), self.refresh()) and False)
+
+    def on_record_key(self, _controller, _keyval, keycode, state):
+        if self.recording is None:
+            return False
+        target, _button = self.recording
+        # Named from the hardware key on the first layout with no modifiers,
+        # as Hyprland matches a bind: SHIFT + 1 is 1, not exclam.
+        found, keyval, *_ = self.get_display().translate_key(keycode, 0, 0)
+        name = Gdk.keyval_name(keyval) if found else None
+        try:
+            combo = recorded(int(state), name) if name else None
+        except ComboError:
+            combo = None
+        if combo == CANCEL:
+            self.stop_recording()
+        elif combo and not target.options.get("mouse"):
+            self.stop_recording(combo)
+        return True  # while recording, no key reaches the window's own shortcuts
+
+    def on_record_click(self, gesture, _n, _x, _y):
+        if self.recording is None or not self.recording[0].options.get("mouse"):
+            return
+        combo = clicked(int(gesture.get_current_event_state()), gesture.get_current_button())
+        if combo:
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            self.stop_recording(combo)
 
     def _chip(self, target, index, bind):
         """SUPER + H, its ⋮ options menu and ×."""
