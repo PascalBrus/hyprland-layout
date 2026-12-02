@@ -1,21 +1,23 @@
 """The Settings file: the Lua the Settings app writes and reads back.
 
-    lua = write(cat, values, overrides, binds)  # values: setting name -> value
+    lua = write(cat, values, overrides, binds, always)  # values: setting name -> value
     values = read(cat, lua)              # the settings the file sets
     overrides = read_overrides(cat, lua) # workspace -> {setting name -> value}
     binds = read_binds(cat, lua)         # Bind target Lua -> [Bind]
 
 write() gives the header, then hl.config guarded by
-`if hl.plugin.threecol ~= nil`, holding only the values that differ from the
-Catalogue default, then one hl.workspace_rule per workspace with overrides:
-the user's exact workspace string and layout_opts, nothing else, so Hyprland
-merges it field by field with the user's own rule for that string. A
-workspace with no overrides is left out. Then the binds: each combo as
-hl.unbind(key) and then hl.bind(key, <target Lua>, opts), so it replaces any
-earlier bind on that key, in Catalogue order and outside the guard: they are
-Hyprland's own dispatchers and hl.dsp.layout messages, which load without
-threecol. read(), read_overrides() and read_binds() understand the file
-write() makes; a line they don't own is ignored.
+`if hl.plugin.threecol ~= nil`, holding the values that differ from the
+Catalogue default, plus those in `always`: the settings the user's own files
+also set, so Save overrides them even back to the default. Then one
+hl.workspace_rule per workspace with overrides: the user's exact workspace
+string and layout_opts, nothing else, so Hyprland merges it field by field
+with the user's own rule for that string. A workspace with no overrides is
+left out. Then the binds: each combo as hl.unbind(key) and then
+hl.bind(key, <target Lua>, opts), so it replaces any earlier bind on that
+key, in Catalogue order and outside the guard: they are Hyprland's own
+dispatchers and hl.dsp.layout messages, which load without threecol. read(),
+read_overrides() and read_binds() understand the file write() makes; a line
+they don't own is ignored.
 """
 
 import re
@@ -28,8 +30,9 @@ HEADER = "-- Written by threecol-settings; edits here are overwritten on Save."
 _INDENT = "    "
 
 
-def write(cat: Catalogue, values: dict, overrides: dict | None = None, binds: dict | None = None) -> str:
-    return _write_config(cat, values, overrides) + _write_binds(cat, binds or {})
+def write(cat: Catalogue, values: dict, overrides: dict | None = None, binds: dict | None = None,
+          always=frozenset()) -> str:
+    return _write_config(cat, values, overrides, always) + _write_binds(cat, binds or {})
 
 
 def _write_binds(cat: Catalogue, binds: dict) -> str:
@@ -53,10 +56,10 @@ def _options(options: dict) -> str:
     return "{ " + ", ".join(parts) + " }" if parts else ""
 
 
-def _write_config(cat: Catalogue, values: dict, overrides: dict | None) -> str:
+def _write_config(cat: Catalogue, values: dict, overrides: dict | None, always) -> str:
     flat, nested = [], {}
     for s in cat.settings:
-        if s.name not in values or values[s.name] == s.default:
+        if s.name not in values or values[s.name] == s.default and s.name not in always:
             continue
         table, _, key = s.name.rpartition(".")
         line = f"{key} = {_lua(values[s.name])},"

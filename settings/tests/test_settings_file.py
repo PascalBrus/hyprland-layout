@@ -42,6 +42,28 @@ end
 """
 
 
+def test_a_setting_the_users_files_also_set_is_written_even_at_its_default():
+    values = {s.name: s.default for s in CAT.settings}
+
+    lua = write(CAT, values, always={"left_width", "wrap.focus", "fill_first"})
+
+    assert lua == HEADER + """
+if hl.plugin.threecol ~= nil then
+    hl.config({
+        plugin = {
+            threecol = {
+                left_width = 0.25,
+                fill_first = "left",
+                wrap = {
+                    focus = true,
+                },
+            },
+        },
+    })
+end
+"""
+
+
 def test_all_defaults_write_an_empty_threecol_table():
     lua = write(CAT, {s.name: s.default for s in CAT.settings})
 

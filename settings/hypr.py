@@ -4,9 +4,13 @@
     layouts = hypr.layouts() # which layout a workspace string uses
     layouts.not_threecol("name:web")
 
+    hypr.running()               # a Hyprland session hyprctl can reach
+    hypr.option("left_rows")     # plugin:threecol:left_rows's live value, or None
+
 Each call does nothing outside a Hyprland session or without hyprctl. More
-calls (getoption, configerrors, socket2 events) come with later tickets,
-behind an interface tests can fake (#103).
+calls (configerrors, socket2 events) come with later tickets, behind an
+interface tests can fake (#103): lua_import.import_config takes anything
+with running() and option(), such as this module.
 """
 
 import json
@@ -73,12 +77,40 @@ class Layouts:
         return layout is not None and layout != "threecol"
 
 
-def layouts() -> Layouts:
-    """What Hyprland says now; unknown outside a Hyprland session."""
+def layouts(rules=()) -> Layouts:
+    """What Hyprland says now; unknown outside a Hyprland session.
+
+    `rules` are the workspace rules with a layout found in the user's files
+    (lua_import), which hyprctl doesn't report.
+    """
     general, live = _json("getoption", "general:layout"), _json("workspaces")
     if not isinstance(general, dict) or not isinstance(live, list):
         return Layouts.unknown()
-    return Layouts(general.get("str"), [], live)
+    return Layouts(general.get("str"), list(rules), live)
+
+
+# How plugin:threecol:*_rows reports "unlimited": RowLimit's sentinel (src/core/Settings.cpp).
+UNLIMITED_SETTING = -(2 ** 63)
+
+
+def running() -> bool:
+    return _json("version") is not None
+
+
+def option(name: str):
+    """plugin:threecol:<name>'s live value in Catalogue form; None if the build lacks it."""
+    return option_value(_json("getoption", f"plugin:threecol:{name}"))
+
+
+def option_value(reply):
+    """The value in a hyprctl -j getoption reply; None for anything else ("no such option")."""
+    if not isinstance(reply, dict):
+        return None
+    for kind in ("bool", "float", "int", "str"):
+        if kind in reply:
+            value = reply[kind]
+            return "unlimited" if kind == "int" and value == UNLIMITED_SETTING else value
+    return None
 
 
 # Hyprland's modifier mask bits (HL/src/input/Keys.hpp), by the name keys writes.

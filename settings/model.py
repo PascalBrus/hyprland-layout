@@ -6,6 +6,7 @@ overrides, the combos per Bind target, and what is unsaved.
     m.dirty, m.changed(), m.changed_groups()
     m.revert("left_width")     # the global value back to the saved one
     m.mark_saved()             # after Save wrote m.values(), m.overrides() and m.binds()
+    m.take(values, overrides)  # start again from an import, as unsaved changes (binds kept)
 
     m.add_workspace("name:web")              # the user's exact string
     m.set_override("2", "left_rows", 0)      # ValueError if global only
@@ -60,6 +61,20 @@ class Model:
 
     def revert(self, name: str) -> None:
         self._values[name] = self._saved[name]
+
+    def take(self, values: dict, overrides: dict) -> None:
+        """Start again from an import: its values (the default where it has none) and its overrides.
+
+        The saved state stays, so whatever differs from the Settings file is
+        an unsaved change. A value a setting can't take gives the default.
+        """
+        self._values = {}
+        for name, s in self._settings.items():
+            value = _normal(s, values.get(name, s.default))
+            self._values[name] = value if valid(s, value) else s.default
+        self._overrides = {
+            ws: {name: _normal(self._settings[name], v) for name, v in opts.items()}
+            for ws, opts in overrides.items() if opts}
 
     def mark_saved(self) -> None:
         self._saved = dict(self._values)
