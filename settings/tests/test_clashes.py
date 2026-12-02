@@ -2,7 +2,7 @@
 adds, and through clashes for the live binds Hyprland reports."""
 
 from catalogue import load
-from clashes import Other, outside
+from clashes import Other, doubles, outside, warning
 from keys import Bind
 from model import Model
 
@@ -101,3 +101,49 @@ def test_binds_in_a_submap_and_catch_alls_dont_clash():
 
 def test_a_reserved_bind_is_outside_like_any_other():
     assert outside([live(64, "L", dont_inhibit=True)], own=[]) == {"SUPER + L": [Other("exec_cmd")]}
+
+
+# ── the double-bind warning ──────────────────────────────────────────────
+
+KITTY = {"SUPER + J": [Other("exec kitty", "hyprland.lua:42")]}
+
+
+def test_a_combo_an_outside_bind_uses_is_kept_and_warned_about():
+    m = Model(CAT, {})
+
+    assert m.add_combo(FOCUS_LEFT, "SUPER + J") is None
+    assert m.combos(FOCUS_LEFT) == (Bind("SUPER + J"),)
+    assert doubles(m.binds(), KITTY, m.label) == {(FOCUS_LEFT, "SUPER + J"): [Other("exec kitty", "hyprland.lua:42")]}
+    assert warning([Other("exec kitty", "hyprland.lua:42")]) == "Also bound to exec kitty (hyprland.lua:42); both run"
+    assert warning([Other("exec_cmd"), Other("a Lua function")]) == \
+        "Also bound to exec_cmd and to a Lua function; all run"
+
+
+def test_a_reserved_combo_typed_in_follows_the_same_rules():
+    reserved = outside([live(64, "L", dont_inhibit=True)], own=[])
+    m = Model(CAT, {}, saved_binds={FOCUS_DOWN: [Bind("SUPER + L")]})
+
+    move = m.add_combo(FOCUS_LEFT, "SUPER + L")
+
+    assert move.taken_from == FOCUS_DOWN
+    assert doubles(m.binds(), reserved, m.label) == {(FOCUS_LEFT, "SUPER + L"): [Other("exec_cmd")]}
+
+
+def test_a_combo_on_two_managed_targets_warns_on_both():
+    # As an import can find it (#112): nothing is fixed, both chips warn.
+    m = Model(CAT, {}, saved_binds={FOCUS_LEFT: [Bind("SUPER + J")], FOCUS_DOWN: [Bind("SUPER + J")]})
+
+    assert doubles(m.binds(), {}, m.label) == {
+        (FOCUS_LEFT, "SUPER + J"): [Other("Focus down")],
+        (FOCUS_DOWN, "SUPER + J"): [Other("Focus left")],
+    }
+
+
+def test_unsaved_combos_are_counted():
+    m = Model(CAT, {})
+    m.add_combo(FOCUS_LEFT, "SUPER + J")
+    m.add_combo(FOCUS_DOWN, "SUPER + K")
+
+    assert len(doubles(m.binds(), KITTY | {"SUPER + K": [Other("exec firefox")]}, m.label)) == 2
+    m.remove_combo(FOCUS_LEFT, 0)
+    assert len(doubles(m.binds(), KITTY, m.label)) == 0

@@ -108,3 +108,30 @@ def outside(live: list, own) -> dict:
         if combo in by_combo:
             by_combo[combo].pop()
     return {combo: others for combo, others in by_combo.items() if others}
+
+
+# ── the double-bind warning ──────────────────────────────────────────────
+
+def doubles(binds: dict, outside: dict, label) -> dict:
+    """The chips with a double-bind warning: (target Lua, combo) -> [Other], in binds' order.
+
+    binds: Bind target Lua -> [Bind], unsaved edits included (Model.binds).
+    outside: combo -> [Other], the binds outside the app (outside(), or
+    the import's). label: a target's Lua -> its label, to name another
+    managed target holding the same combo, as an import can find it.
+    """
+    found = {}
+    for lua, combos in binds.items():
+        for b in combos:
+            others = [Other(label(o)) for o, oc in binds.items()
+                      if o != lua and any(x.combo == b.combo for x in oc)]
+            others += outside.get(b.combo, [])
+            if others:
+                found[(lua, b.combo)] = others
+    return found
+
+
+def warning(others: list) -> str:
+    """The chip's warning: what else the combo runs, with file:line when known."""
+    named = [f"{o.what} ({o.where})" if o.where else o.what for o in others]
+    return "Also bound to " + " and to ".join(named) + ("; both run" if len(named) == 1 else "; all run")
