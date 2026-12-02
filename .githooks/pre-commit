@@ -1,10 +1,10 @@
 #!/bin/sh
-# Checks the docs, the Settings app's Catalogue and the style of the staged
-# lines, then builds with warnings as errors, runs the unit suite and
-# syntax-checks the Lua examples. Turned on per clone with:
+# Checks the docs, the Settings app's Catalogue, the GIF stamps and the style
+# of the staged lines, then builds with warnings as errors, runs the unit suite
+# and syntax-checks the Lua examples. Turned on per clone with:
 # git config core.hooksPath .githooks
-# The build, the docs check and the Catalogue check read the working tree, not
-# only what is staged.
+# The build, the docs check, the Catalogue check and the GIF check read the
+# working tree, not only what is staged.
 set -e
 cd "$(git rev-parse --show-toplevel)"
 
@@ -13,6 +13,15 @@ python3 -I .githooks/doc-names.py
 
 # The Settings app's Catalogue agrees with Config.cpp, the defaults and the README.
 python3 -I .githooks/catalogue.py
+
+# The GIFs are fresh, when a commit touches the core, its tests, the GIF model,
+# the engine or the shots: the model matches tests/core, each GIF's stamp
+# matches its shot and the engine, the model stamp matches the core, and no
+# app GIF is over the size limit. See settings/gifs/README.md.
+if git diff --cached --name-only | grep -qE '^(src/core|tests/core|settings/gifs)/'; then
+    python3 -B settings/gifs/test_model.py > /dev/null || { echo "pre-commit: the GIF model disagrees with tests/core (settings/gifs/test_model.py)" >&2; exit 1; }
+    python3 -I settings/gifs/stamps.py check
+fi
 
 # The Settings app's tests, when a commit touches the app, the shared cases
 # (tests/resolve_cases.json, from the resolve port) or a source the Catalogue

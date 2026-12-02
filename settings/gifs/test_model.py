@@ -2,7 +2,7 @@
 expected rects. The core tests use a 5120x1440 area; here rects are fractions
 of it, so (0, 0, 1280, 720) is (0, 0, 0.25, 0.5).
 
-Run: python3 test_model.py
+Run: python3 settings/gifs/test_model.py
 """
 import math
 

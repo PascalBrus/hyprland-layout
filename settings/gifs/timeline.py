@@ -1,6 +1,9 @@
 """Timeline engine: drives the model and records one plain-data descriptor per
-frame. A shot script (tour.py, settings.py) imports it, fills `spaces`, runs
-its shots and calls save()."""
+frame. A shot module (shots/*.py) imports it, fills `spaces`, runs its shots
+and calls save().
+
+Run a shot from settings/gifs/ as build.sh does:
+PYTHONPATH=. python3 shots/NAME.py WIDTH OUT.pkl"""
 import pickle
 import sys
 
@@ -13,6 +16,8 @@ U = OUT_W / 1600  # visual unit: 1 at 1600 px wide
 GOUT, GIN = 7 * U, 3.5 * U  # gaps (output px), inner gap is per side
 AREA = (GOUT - GIN, GOUT - GIN, OUT_W - 2 * (GOUT - GIN), OUT_H - 2 * (GOUT - GIN))
 ANIM = 0.42
+text_scale = 1.0  # captions and value labels; app GIFs, at half the README's width, draw them larger
+show_keys = True  # App GIFs set it False: threecol binds no keys, so a keycap would invent one.
 
 
 # ---------------------------------------------------------------- easing
@@ -194,6 +199,8 @@ def end_caption():
 
 
 def key(*keys, dur=0.75):
+    if not show_keys:
+        return
     for k in keycaps:
         if k["t1"] is None or k["t1"] > T:
             k["t1"] = T
@@ -399,7 +406,11 @@ def fade_out(name, dur=0.5):
     hold(dur + 0.25)
 
 
-def save(path):
+def save(path=None):
+    path = path or (sys.argv[2] if len(sys.argv) > 2 else "shot.pkl")
     with open(path, "wb") as f:
-        pickle.dump(dict(frames=frames, out=(OUT_W, OUT_H), fps=FPS, U=U), f)
+        data = dict(frames=frames, out=(OUT_W, OUT_H), fps=FPS, U=U)
+        if text_scale != 1.0:
+            data["text_scale"] = text_scale
+        pickle.dump(data, f)
     print(path, len(frames), "frames", round(T, 2), "s")

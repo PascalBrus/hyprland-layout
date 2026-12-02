@@ -1,5 +1,5 @@
 """GIF 1, the tour at the top of the README: the features, then workspaces
-with three, two and one columns. Writes tour.pkl for render.py."""
+with three, two and one columns."""
 import timeline as tl
 from model import WS
 from timeline import (Space, at_frac, caption, close_win, cursor, cursor_alpha, dnd, fade_out, fill, hold, key,
@@ -138,4 +138,4 @@ open_win(spaces["5"], 42)
 hold(1.4)
 
 fade_out("5")
-tl.save("tour.pkl")
+tl.save()

@@ -159,6 +159,39 @@ A second launch needs `hyprctl dispatch` for the focus. With GTK's `present()` a
 
 Not checked live: the text inside the **Settings file** dialog, which GTK doesn't expose over AT-SPI; it is `settings_file.write()`, covered by `settings/tests/test_settings_file.py`. The look of the window wasn't checked from here: a screenshot needs the nested window on screen in the outer session.
 
+## #117: the GIF in the inspector (2026-12-02)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from the #117 branch (`ticket/117`), run as `python3 settings/app.py --config nest/s117/hyprland.lua`.
+- Run with [`live117.py`](live117.py), read over AT-SPI; no key is pressed and the mouse doesn't move.
+
+**Result: 3 of 3 pass.**
+
+| Check | Seen | Result |
+|---|---|---|
+| `gif_in_inspector` | At start (`left_width` selected) one image, "Left width: animation", spans the inspector's width at 800:225 | PASS |
+| `empty_gif_field` | `gif_view` gives the "No GIF yet" placeholder for an empty field and for a missing file | PASS |
+| `gif_plays` | `GifPicture` alone in a nested window shows at least 30 frames in 2 s, then none in 1.5 s once hidden | PASS |
+
+AT-SPI can't activate a list row, so `empty_gif_field` checks `gif_view` itself rather than selecting an entry with no GIF; the inspector passes the selected entry's field to it unchanged. The look of the GIF in the window wasn't checked from here: a screenshot needs the nested window on screen in the outer session.
+
+## #107: warnings from the resolveSettings port (2026-12-02)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from the #107 branch (`ticket/107`), run as `python3 settings/app.py --config nest/s107/hyprland.lua --select …`.
+- Run with [`live107.py`](live107.py), read over AT-SPI; no key is pressed and the mouse doesn't move. `live105.py` and `live106.py` still pass on the branch.
+
+**Result: 4 of 4 pass.**
+
+| Check | Seen | Result |
+|---|---|---|
+| `badge_inline_links_count` | A saved `left_width` 0.2 and `right_width` 0.3 with Centred Master: "1 warning" by Save, which stays disabled while clean; badges on Centred Master, Left width and Right width only; the inline warning with links to the other two and "Use 0.25 each"; the Right width link opens Right width, which shows the same warning and links back | PASS |
+| `fix_clears` | "Use 0.25 each" sets Left width to 0.25, and the badges, the warning and the count go; Save writes both widths back to the default | PASS |
+| `live_and_never_blocks` | Setting Left width to 0.4 warns at once ("Use 0.325 each", "1 warning"), Save stays enabled and writes 0.4, and the warning stays after Save | PASS |
+| `workspace_row` | Global `min_width` 0.3 with workspace 3's own `left_width` 0.2: "1 warning", badges on Left width and Smallest side width; in Left width the warning shows once, in the row right under Workspace 3, not under the All workspaces control; Smallest side width (global only) shows it under its control, and its "Use 0.3" sets workspace 3's override, leaving the global `min_width` at 0.3 | PASS |
+
+The look of the warnings in the window wasn't checked from here: a screenshot needs the nested window on screen in the outer session.
+
 ## #111: import from the user's config (2026-12-02)
 
 - Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
