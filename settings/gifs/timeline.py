@@ -355,9 +355,10 @@ def mouse_drag(sp, start, path, update, button="right"):
     key_up()
 
 
-def dnd(sp, i, path):
+def dnd(sp, i, path, settle=ANIM):
     """SUPER+left-drags window i along `path` (grab point, then (point, seconds)
-    pairs) with the drop indicator showing, and drops it."""
+    pairs) with the drop indicator showing, and drops it. The tiles take
+    `settle` seconds to their new places."""
     global dragged, pressed
     grab = path[0]
     move_cursor(grab, 0.6)
@@ -392,7 +393,7 @@ def dnd(sp, i, path):
     key_up()
     dragged = None
     indicator_alpha.to(0.0, T, 0.18)
-    retile(sp)
+    retile(sp, dur=settle)
     set_focus(i)
 
 
@@ -407,17 +408,21 @@ def fade_out(name, dur=0.5):
     hold(dur + 0.25)
 
 
-def opened(sp, ids):
+def opened(sp, ids, focus=None, badges=None):
     """Opens windows `ids` on sp, already in place on the first frame, so an
-    app GIF's loop starts with them."""
-    for i in ids:
-        open_win(sp, i)
+    app GIF's loop starts with them. `focus` is focused from the first frame
+    on; `badges` labels the windows, in the same order."""
+    for n, i in enumerate(ids):
+        open_win(sp, i, badge=badges[n] if badges else None)
     for i in ids:
         w = wins[i]
         w.alpha.set(1.0)
         w.scale.set(1.0)
         w.rect.set(w.rect.b)
-    set_focus(None)
+    set_focus(focus)
+    if focus is not None:
+        for i in ids:
+            wins[i].focus.set(1.0 if i == focus else 0.0)
 
 
 def _at_limit(v, shown, lo):

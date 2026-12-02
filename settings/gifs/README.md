@@ -43,7 +43,7 @@ The hook also fails on an app GIF over 705 KB; `build.sh` won't stamp one.
 
 | File | What it is |
 |---|---|
-| `model.py` | The layout rules from `src/core`: Fill order, Row limits and missing zones, Row heights, moves, Divider and Row-edge clamps, keyboard resize, drop and add area, Centred Master, limits changed live, and what a reload does with `persist` on or off. `WS` takes `centre_master=False` by default, unlike the plugin: the README shots predate it |
+| `model.py` | The layout rules from `src/core`: Fill order, Row limits and missing zones, Row heights, the Chain and the Cycle with their loops, focus and swap by direction, moves, the Master messages, Divider and Row-edge clamps, keyboard resize, drop and add area, Centred Master, limits changed live, and what a reload does with `persist` on or off. `WS` takes `centre_master=False` by default, unlike the plugin: the README shots predate it |
 | `test_model.py` | Checks the model against `tests/core` expectations: `python3 settings/gifs/test_model.py` |
 | `timeline.py` | The engine: tweens, captions, keycaps, cursor, value labels, floating windows, workspace switches |
 | `render.py` | Draws the frames: `python3 render.py shot.pkl frames/` |

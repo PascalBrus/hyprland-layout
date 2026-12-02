@@ -6,7 +6,7 @@ Run: python3 settings/gifs/test_model.py
 """
 import math
 
-from model import WS
+from model import WS, cycle_step
 
 W, H = 5120, 1440
 
@@ -174,6 +174,225 @@ def test_reset_puts_the_dividers_back_to_the_layout_opts():
     near(ws.rect_of(3), px(3840, 0, 1280, 1440))
 
 
+# NextPrevTest ----------------------------------------------------------------
+def test_next_loops_at_both_ends_only_with_wrap():
+    ws = filled(WS(), 3)  # 1 Master, 2 Left, 3 Stack
+    assert ws.next(2, True, False) == 1
+    assert ws.next(3, True, True) == 2
+    assert ws.next(2, False, True) == 3
+    assert ws.next(3, True, False) is None
+    assert ws.next(2, False, False) is None
+
+
+def test_next_skips_a_master_hole():
+    ws = filled(WS(), 3)
+    ws.remove(1)
+    assert ws.next(2, True, True) == 3
+    assert ws.next(3, True, True) == 2
+
+
+# ChainTest: focus and swap by direction --------------------------------------
+def test_in_direction_loops_at_the_chains_ends_only_with_wrap():
+    ws = filled(WS(), 3)  # Chain 2, 1, 3
+    assert ws.in_direction(3, "r", True) == 2
+    assert ws.in_direction(2, "l", True) == 3
+    assert ws.in_direction(3, "r", False) is None
+    assert ws.in_direction(2, "l", False) is None
+
+
+def test_in_direction_loops_at_a_zones_top_and_bottom_row_only_with_wrap():
+    ws = filled(WS(left_rows=2), 6)  # 1 Master, 2 3 Left, 4 5 6 Stack
+    assert ws.in_direction(6, "d", True) == 4
+    assert ws.in_direction(4, "u", True) == 6
+    assert ws.in_direction(3, "d", True) == 2
+    assert ws.in_direction(4, "d", False) == 5
+    assert ws.in_direction(6, "d", False) is None
+    assert ws.in_direction(4, "u", False) is None
+    assert ws.in_direction(2, "u", False) is None
+
+
+def test_in_direction_up_or_down_on_master_or_a_lone_row_is_nothing_even_with_wrap():
+    ws = filled(WS(), 3)
+    for d in "ud":
+        for i in (1, 2, 3):
+            assert ws.in_direction(i, d, True) is None
+
+
+
+def left_row(y, h):
+    return px(0, y, 1280, h)
+
+
+def right_row(y, h):
+    return px(3840, y, 1280, h)
+
+
+# ChainTest: move, ChainMoveLoop ----------------------------------------------
+def test_move_stops_at_the_chain_ends_without_looping():
+    ws = filled(WS(), 3)  # 1 Master, 2 Left, 3 Stack
+    assert not ws.move(2, "l", False)
+    assert not ws.move(3, "r", False)
+    near(ws.rect_of(2), LEFT_ZONE)
+    near(ws.rect_of(3), RIGHT_ZONE)
+
+
+def test_move_left_from_the_chains_left_end_joins_the_bottom_of_the_stack_leaving_a_left_hole():
+    ws = filled(WS(), 3)
+    assert ws.move(2, "l", True)
+    near(ws.rect_of(3), right_row(0, 720))
+    near(ws.rect_of(2), right_row(720, 720))
+    near(ws.rect_of(1), MASTER_ZONE)
+    assert ws.next_zone() == "L"
+
+
+def test_move_right_from_the_chains_right_end_swaps_with_the_top_row_of_a_full_bounded_left():
+    ws = filled(WS(), 3)
+    assert ws.move(3, "r", True)
+    near(ws.rect_of(3), LEFT_ZONE)
+    near(ws.rect_of(2), RIGHT_ZONE)
+
+
+def test_move_right_from_the_chains_right_end_joins_the_top_of_a_left_with_room():
+    ws = filled(WS(left_rows=2), 4)  # 1 Master, 2 3 Left, 4 Stack
+    ws.remove(3)
+    assert ws.move(4, "r", True)
+    near(ws.rect_of(4), left_row(0, 720))
+    near(ws.rect_of(2), left_row(720, 720))
+
+
+def test_move_with_left_missing_master_is_the_left_end():
+    ws = filled(WS(left_rows=0), 3)  # 1 Master, Right 2 3
+    assert ws.move(1, "l", True)
+    near(ws.rect_of(1), right_row(960, 480))
+    assert ws.next_zone() == "M"
+    assert ws.move(1, "r", True)
+    near(ws.rect_of(1), px(0, 0, 3840, 1440))
+    near(ws.rect_of(3), right_row(720, 720))
+    assert ws.move(3, "r", True)
+    near(ws.rect_of(3), px(0, 0, 3840, 1440))
+    near(ws.rect_of(1), right_row(720, 720))
+
+
+def test_move_up_and_down_swap_with_the_row_at_the_zones_other_edge():
+    ws = filled(WS(), 5)  # 1 Master, 2 Left, 3 4 5 Stack
+    assert ws.move(3, "u", True)
+    near(ws.rect_of(5), right_row(0, 480))
+    near(ws.rect_of(4), right_row(480, 480))
+    near(ws.rect_of(3), right_row(960, 480))
+    assert ws.move(3, "d", True)
+    near(ws.rect_of(3), right_row(0, 480))
+    near(ws.rect_of(5), right_row(960, 480))
+    assert not ws.move(2, "u", True)
+
+
+def test_move_right_from_master_joins_the_top_of_the_stack_and_leaves_a_hole():
+    ws = filled(WS(), 3)
+    assert ws.move(1, "r", True)
+    near(ws.rect_of(1), right_row(0, 720))
+    near(ws.rect_of(3), right_row(720, 720))
+    assert ws.next_zone() == "M"
+
+
+def test_move_left_from_master_swaps_with_the_bottom_row_of_a_full_left():
+    ws = filled(WS(left_rows=2), 3)  # 1 Master, 2 3 Left
+    ws.resize_row(3, 0.05)  # 2 is 648 px, 3 is 792
+    assert ws.move(1, "l", True)
+    near(ws.rect_of(3), MASTER_ZONE)
+    near(ws.rect_of(1), left_row(648, 792))
+    near(ws.rect_of(2), left_row(0, 648))
+
+
+
+def places(ws, n):
+    return [ws.rect_of(i) for i in range(1, n + 1)]
+
+
+# MasterMessagesTest ----------------------------------------------------------
+def test_focusmaster_from_a_side_zone_or_a_floating_window_focuses_master():
+    ws = filled(WS(), 4)  # 1 Master, 2 Left, 3 4 Stack
+    assert ws.focus_master(3) == 1
+    assert ws.focus_master(None) == 1
+
+
+def test_focusmaster_auto_on_master_focuses_the_first_window_after_master():
+    ws = filled(WS(), 4)
+    assert ws.focus_master(1) == 2
+    assert ws.focus_master(1, "master") is None
+
+
+def test_focusmaster_auto_follows_fill_first():
+    ws = filled(WS(left_rows=None, right_rows=1, fill_first="right"), 4)  # 1 Master, 2 Right, 3 4 Left
+    ws.slot_swap(2, 3)
+    assert ws.focus_master(1) == 3
+
+
+def test_focusmaster_previous_goes_back_to_the_window_it_came_from():
+    ws = filled(WS(), 4)
+    ws.focus_master(4, "previous")
+    ws.focus_master(3)
+    assert ws.focus_master(1, "previous") == 4
+    assert ws.focus_master(1, "previous") == 4
+
+
+def test_swapwithmaster_from_another_window_swaps_and_keeps_focus():
+    ws = filled(WS(), 4)
+    before = places(ws, 4)
+    assert ws.swap_with_master(4) == 4
+    near(ws.rect_of(4), before[0])
+    near(ws.rect_of(1), before[3])
+    near(ws.rect_of(3), before[2])
+
+
+def test_swapwithmaster_child_focuses_the_old_master():
+    ws = filled(WS(), 4)
+    before = places(ws, 4)
+    assert ws.swap_with_master(3, "child") == 1
+    near(ws.rect_of(3), before[0])
+    near(ws.rect_of(1), before[2])
+
+
+def test_swapwithmaster_into_a_master_hole_moves_there():
+    ws = filled(WS(), 4)
+    master = ws.rect_of(1)
+    ws.remove(1)
+    assert ws.swap_with_master(4, "child") == 4
+    near(ws.rect_of(4), master)
+
+
+def test_swapwithmaster_on_master_swaps_with_the_first_window_after_master():
+    for mode, focus in (("auto", 1), ("child", 1), ("master", 2)):
+        ws = filled(WS(), 4)
+        before = places(ws, 4)
+        assert ws.swap_with_master(1, mode) == focus
+        near(ws.rect_of(2), before[0])
+        near(ws.rect_of(1), before[1])
+
+
+def test_swapwithmaster_ignoremaster_on_master_does_nothing():
+    ws = filled(WS(), 4)
+    assert ws.swap_with_master(1, "auto", ignoremaster=True) is None
+    near(ws.rect_of(1), MASTER_ZONE)
+
+
+
+# CycleTest -------------------------------------------------------------------
+CHAIN, FLOATING = [2, 1, 3], [7, 8]
+
+
+def test_cycle_goes_from_the_chains_end_through_the_floating_windows_back_to_its_start():
+    assert cycle_step(CHAIN, FLOATING, 3, True, True) == 7
+    assert cycle_step(CHAIN, FLOATING, 7, True, True) == 8
+    assert cycle_step(CHAIN, FLOATING, 8, True, True) == 2
+    assert cycle_step(CHAIN, FLOATING, 2, False, True) == 8
+
+
+def test_cycle_without_wrap_stops_at_the_last_floating_window_and_the_chains_start():
+    assert cycle_step(CHAIN, FLOATING, 8, True, False) is None
+    assert cycle_step(CHAIN, FLOATING, 2, False, False) is None
+    assert cycle_step(CHAIN, FLOATING, 3, True, False) == 7
+
+
+
 # CentredMasterTest: a 1000x1000 area, so a width of 250 px is 0.25 ------------
 def centred_widths(ws, left, master, right):
     """Left, Master and Right widths as fractions, from windows 2, 1 and 3."""
@@ -184,6 +403,25 @@ def test_centred_master_a_step_on_left_widens_both_sides():
     ws = filled(WS(centre_master=True), 3)
     ws.resize("L", 0.05)
     centred_widths(ws, 0.3, 0.4, 0.3)
+
+
+def test_centred_master_a_step_on_right_or_master_moves_both_dividers():
+    ws = filled(WS(centre_master=True), 3)
+    ws.resize("R", -0.05)
+    centred_widths(ws, 0.2, 0.6, 0.2)
+    ws.reset()
+    ws.resize("M", 0.05)  # each Divider half a step
+    centred_widths(ws, 0.225, 0.55, 0.225)
+
+
+def test_centred_master_steps_stop_together_at_min_width_and_min_master_width():
+    ws = filled(WS(centre_master=True), 3)
+    ws.resize("L", -0.2)
+    centred_widths(ws, 0.1, 0.8, 0.1)
+    ws.reset()
+    ws.resize("M", -0.2)
+    ws.resize("M", -0.2)
+    centred_widths(ws, 0.4, 0.2, 0.4)
 
 
 def test_centred_master_a_drag_stops_both_dividers_together_and_follows_again():

@@ -27,6 +27,21 @@ def _fit(heights, total, lo):
             return out
 
 
+def step(order, frm, forward, wrap):
+    """Cycle.hpp step(): the one after `frm` in `order` (`forward`) or before
+    it. None at an end unless `wrap`, alone, or if `frm` isn't there."""
+    if frm not in order or len(order) < 2:
+        return None
+    k = order.index(frm) + (1 if forward else -1)
+    if 0 <= k < len(order):
+        return order[k]
+    return (order[0] if forward else order[-1]) if wrap else None
+
+
+def cycle_step(chain, floating, frm, forward, wrap):
+    """Cycle.hpp cycleStep(): along the Cycle, the Chain then the floating
+    windows, for cycle_next."""
+    return step(list(chain) + list(floating), frm, forward, wrap)
 def leave_master_its_minimum(left, right, min_master):
     """Settings.cpp leaveMasterItsMinimum: Left and Right shrunk in
     proportion, if needed, so Master keeps min_master_width."""
@@ -48,6 +63,7 @@ class WS:
         s.min_width, s.min_master, s.min_row, s.step = min_width, min_master_width, min_row_height, step
         s.rows = {"L": left_rows, "R": right_rows}  # None = unlimited (Stack)
         s.fill_first = fill_first
+        s.before_master = None  # where `focusmaster previous` last came from
         s.master = None
         s.win = {"L": [], "R": []}
         s.h = {"L": [], "R": []}
@@ -209,34 +225,117 @@ class WS:
     def chain(s):
         return s.windows()
 
+    def next(s, i, forward, wrap):
+        """Workspace::next: along the Chain, Holes skipped."""
+        return step(s.chain(), i, forward, wrap)
+
+    def row_neighbour(s, i, down, wrap=False):
+        """Workspace::rowNeighbour: the Row below or above in i's side zone,
+        looping past the top and bottom Rows if `wrap`; None on Master or a
+        lone Row."""
+        z = s.zone_of(i)
+        return step(s.win[z], i, down, wrap) if z in ("L", "R") else None
+
+    def in_direction(s, i, d, wrap):
+        """Workspace::inDirection: where focus by direction goes, and what
+        swap by direction swaps with. l / r along the Chain, u / d inside the
+        side zone."""
+        if d in "lr":
+            return s.next(i, d == "r", wrap)
+        return s.row_neighbour(i, d == "d", wrap)
+
     def focus_step(s, i, d):
         c = s.chain()
         k = c.index(i) + (1 if d == "r" else -1)
         return c[k] if 0 <= k < len(c) else i
 
-    def move(s, i, d):
+    def move(s, i, d, wrap=False):
+        """Workspace::applyMove: one step along the Chain (l, r) or inside the
+        zone (u, d), swapping only where there is no room. Past the Chain's
+        ends and the zone's edges it loops if `wrap`."""
         z = s.zone_of(i)
-        fwd = d == "r"
-        if z in "LR":
-            ws = s.win[z]
-            r = ws.index(i) + (1 if fwd else -1)
-            if 0 <= r < len(ws):
-                s.slot_swap(i, ws[r])
-                return True
+        if not z:
+            return False
+        fwd = d in "rd"
+        vertical = d in "ud"
+        other = s.row_neighbour(i, fwd, wrap and vertical)
+        if other is not None:
+            s.slot_swap(i, other)
+            return True
+        if vertical:
+            return False
+        if z != "M":
             master_fwd = z == "L"
             if master_fwd != fwd:
-                return False
+                return wrap and s._loop_around(i, fwd)
             s.to_master(i)
             return True
         side = "R" if fwd else "L"
-        if s.has_room(side):
-            s.join_near_master(side, i)
+        if not s.exists(side):
+            return wrap and s._loop_around(i, fwd)
+        return s._arrive_at(side, s.end_nearest_master(side), i)
+
+    def _loop_around(s, i, fwd):
+        """Workspace::loopAround: in past the Chain's other end."""
+        side = "L" if fwd else "R"
+        if s.exists(side):
+            far = "top" if s.end_nearest_master(side) == "bottom" else "bottom"
+            return s._arrive_at(side, far, i)
+        if s.zone_of(i) == "M":
+            return False
+        s.to_master(i)
+        return True
+
+    def _arrive_at(s, z, end, i):
+        """Workspace::arriveAt: into a free Row at `end`, else a swap with the
+        Row there."""
+        if s.has_room(z):
+            s.take_out(i)
+            s._insert(z, 0 if end == "top" else len(s.win[z]), i)
             return True
-        ws = s.win[side]
+        ws = s.win[z]
         if not ws:
             return False
-        s.slot_swap(i, ws[0] if s.end_nearest_master(side) == "top" else ws[-1])
+        s.slot_swap(i, ws[0] if end == "top" else ws[-1])
         return True
+
+    # -- Master messages --
+    def first_after_master(s):
+        """Workspace::firstAfterMaster: the top Row of the first side zone in
+        Fill order that holds a window."""
+        for z in ("LR" if s.fill_first == "left" else "RL"):
+            if s.win[z]:
+                return s.win[z][0]
+        return None
+
+    def focus_master(s, focused, mode="auto"):
+        """Workspace::focusMaster: where `focusmaster MODE` sends focus from
+        `focused` (None: a floating window). None: focus stays."""
+        if s.master is None:
+            return None
+        if focused != s.master:
+            if mode == "previous":
+                s.before_master = focused
+            return s.master
+        if mode == "master":
+            return None
+        b = s.before_master
+        if mode == "previous" and b is not None and b != s.master and s.zone_of(b):
+            return b
+        return s.first_after_master()
+
+    def swap_with_master(s, focused, mode="auto", ignoremaster=False):
+        """`swapwithmaster MODE [ignoremaster]` from the tile `focused`: where
+        focus goes, or None when nothing changed."""
+        if s.zone_of(focused) != "M":
+            old = s.master
+            s.to_master(focused)
+            return old if mode == "child" and old is not None else focused
+        other = s.first_after_master()
+        if ignoremaster or other is None:
+            return None
+        s.slot_swap(focused, other)
+        return other if mode == "master" else focused
 
     # -- resize --
     def resize(s, z, by):

@@ -53,10 +53,10 @@ def test_a_changed_engine_makes_every_gif_stale(tree):
 
 
 def test_a_new_shot_is_stale_until_built(tree):
-    (tree / "settings/gifs/shots/focus.py").write_text("# a new shot\n")
+    (tree / "settings/gifs/shots/new_shot.py").write_text("# a new shot\n")
 
-    assert stamps.stale(tree) == ["focus"]
-    assert "focus: stale, its shot or the engine changed since it was built; run settings/gifs/build.sh" \
+    assert stamps.stale(tree) == ["new_shot"]
+    assert "new_shot: stale, its shot or the engine changed since it was built; run settings/gifs/build.sh" \
         in stamps.problems(tree)
 
 
