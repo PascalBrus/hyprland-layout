@@ -25,6 +25,21 @@ def load(tmp_path, text):
     return catalogue.load(path)
 
 
+def test_the_shipped_catalogue_loads():
+    cat = catalogue.load()
+
+    assert cat.groups == (
+        "Shape",
+        "Limits & resizing",
+        "Looping",
+        "Hyprland behaviour switches",
+        "Hyprland dispatchers",
+        "threecol dispatchers",
+    )
+    assert len(cat.settings) == 20
+    assert sum(len(d.targets) for d in cat.dispatchers) == 41
+
+
 def test_loads_a_setting(tmp_path):
     cat = load(tmp_path, GROUPS + LEFT_WIDTH)
 

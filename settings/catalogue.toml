@@ -1,0 +1,558 @@
+# The Catalogue: every threecol setting, dispatcher and Bind target, with what
+# the Settings app shows about each. Loaded by catalogue.py.
+#
+# .githooks/catalogue.py checks the facts here against src/plugin/Config.cpp,
+# src/core/Settings.hpp and the README. The labels and descriptions are the
+# app's own words. A gif is a path relative to settings/, or "" until the GIF
+# exists. Bind targets have no default keys.
+
+# The app's sections, in the list's order.
+groups = [
+    "Shape",
+    "Limits & resizing",
+    "Looping",
+    "Hyprland behaviour switches",
+    "Hyprland dispatchers",
+    "threecol dispatchers",
+]
+
+# ---------------------------------------------------------------- Shape
+
+[[setting]]
+name = "left_width"
+kind = "fraction"
+default = 0.25
+range = [0.0, 1.0]
+per_workspace = true
+group = "Shape"
+label = "Left width"
+description = "How wide the Left zone is, as a share of the screen. Master gets what Left and Right leave."
+gif = ""
+
+[[setting]]
+name = "right_width"
+kind = "fraction"
+default = 0.25
+range = [0.0, 1.0]
+per_workspace = true
+group = "Shape"
+label = "Right width"
+description = "How wide the Right zone is, as a share of the screen. Master gets what Left and Right leave."
+gif = ""
+
+[[setting]]
+name = "left_rows"
+kind = "row_limit"
+default = 1
+range = [0, "unlimited"]
+per_workspace = true
+group = "Shape"
+label = "Left Rows"
+description = "The most windows the Left zone holds. 0 removes the zone; unlimited makes it a Stack."
+gif = ""
+
+[[setting]]
+name = "right_rows"
+kind = "row_limit"
+default = "unlimited"
+range = [0, "unlimited"]
+per_workspace = true
+group = "Shape"
+label = "Right Rows"
+description = "The most windows the Right zone holds. 0 removes the zone; unlimited makes it a Stack."
+gif = ""
+
+[[setting]]
+name = "fill_first"
+kind = "side"
+default = "left"
+per_workspace = true
+group = "Shape"
+label = "Fill first"
+description = "The side new windows go to after Master, before the other side."
+gif = ""
+
+[[setting]]
+name = "centre_master"
+kind = "bool"
+default = true
+per_workspace = true
+group = "Shape"
+label = "Centred Master"
+description = "Keeps Master in the middle: Left and Right stay equally wide, and a sideways resize moves both Dividers."
+gif = ""
+
+# ---------------------------------------------------------------- Limits & resizing
+
+[[setting]]
+name = "min_width"
+kind = "fraction"
+default = 0.10
+range = [0.0, 1.0]
+per_workspace = false
+group = "Limits & resizing"
+label = "Smallest side width"
+description = "Left and Right never get narrower than this."
+gif = ""
+
+[[setting]]
+name = "min_master_width"
+kind = "fraction"
+default = 0.20
+range = [0.0, 1.0]
+per_workspace = false
+group = "Limits & resizing"
+label = "Smallest Master width"
+description = "Master never gets narrower than this; Left and Right shrink to make room."
+gif = ""
+
+[[setting]]
+name = "min_row_height"
+kind = "fraction"
+default = 0.10
+range = [0.0, 1.0]
+per_workspace = false
+group = "Limits & resizing"
+label = "Smallest Row height"
+description = "No Row in Left or Right gets shorter than this. It also caps both Row limits."
+gif = ""
+
+[[setting]]
+name = "step"
+kind = "fraction"
+default = 0.05
+range = [0.0, 1.0]
+per_workspace = false
+group = "Limits & resizing"
+label = "Resize step"
+description = "How far one Step resize moves, as a share of the screen."
+gif = ""
+
+[[setting]]
+name = "persist"
+kind = "bool"
+default = true
+per_workspace = false
+group = "Limits & resizing"
+label = "Keep Dividers"
+description = "Divider positions you set by resizing survive reloads and reboots."
+gif = ""
+
+# ---------------------------------------------------------------- Looping
+
+[[setting]]
+name = "wrap.focus"
+kind = "bool"
+default = true
+per_workspace = false
+group = "Looping"
+label = "Focus loops"
+description = "Focus by direction loops from one end of the Chain to the other, and from a side zone's bottom Row to its top."
+gif = ""
+
+[[setting]]
+name = "wrap.swap"
+kind = "bool"
+default = true
+per_workspace = false
+group = "Looping"
+label = "Swap loops"
+description = "Swap by direction loops the same way as focus."
+gif = ""
+
+[[setting]]
+name = "wrap.move"
+kind = "bool"
+default = true
+per_workspace = false
+group = "Looping"
+label = "Move loops"
+description = "A window moved past one end of the Chain comes in past the other."
+gif = ""
+
+[[setting]]
+name = "wrap.swap_next"
+kind = "bool"
+default = true
+per_workspace = false
+group = "Looping"
+label = "Swap next loops"
+description = "Swap next and previous go from the end of the Chain back to its start."
+gif = ""
+
+[[setting]]
+name = "wrap.cycle_next"
+kind = "bool"
+default = true
+per_workspace = false
+group = "Looping"
+label = "Cycle loops"
+description = "Cycle next goes from the last window of the Cycle back to its start."
+gif = ""
+
+# ---------------------------------------------------------------- Hyprland behaviour switches
+
+[[setting]]
+name = "binds.focus"
+kind = "bool"
+default = true
+per_workspace = false
+group = "Hyprland behaviour switches"
+label = "threecol focus"
+description = "Hyprland's focus by direction walks the Chain and a side zone's Rows. Off gives Hyprland's own back."
+gif = ""
+
+[[setting]]
+name = "binds.swap"
+kind = "bool"
+default = true
+per_workspace = false
+group = "Hyprland behaviour switches"
+label = "threecol swap"
+description = "Hyprland's swap by direction swaps with the window focus would go to. Off gives Hyprland's own back."
+gif = ""
+
+[[setting]]
+name = "binds.swap_next"
+kind = "bool"
+default = true
+per_workspace = false
+group = "Hyprland behaviour switches"
+label = "threecol swap next"
+description = "Hyprland's swap next and previous follow the Chain. Off gives Hyprland's own back."
+gif = ""
+
+[[setting]]
+name = "binds.cycle_next"
+kind = "bool"
+default = true
+per_workspace = false
+group = "Hyprland behaviour switches"
+label = "threecol cycle"
+description = "Hyprland's cycle next walks the Cycle: the Chain, then the floating windows. Off gives Hyprland's own back."
+gif = ""
+
+# ---------------------------------------------------------------- Hyprland dispatchers
+
+[[dispatcher]]
+name = "focus_sideways"
+readme = 'hl.dsp.focus({ direction = "left" })'
+group = "Hyprland dispatchers"
+switch = "binds.focus"
+wrap = "wrap.focus"
+label = "Focus left or right"
+description = "Focuses one step along the Chain."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.focus({ direction = "left" })'
+label = "Focus left"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.focus({ direction = "right" })'
+label = "Focus right"
+
+[[dispatcher]]
+name = "focus_up_down"
+readme = 'hl.dsp.focus({ direction = "up" })'
+group = "Hyprland dispatchers"
+switch = "binds.focus"
+wrap = "wrap.focus"
+label = "Focus up or down"
+description = "Focuses the Row above or below in the same side zone."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.focus({ direction = "up" })'
+label = "Focus up"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.focus({ direction = "down" })'
+label = "Focus down"
+
+[[dispatcher]]
+name = "swap_direction"
+readme = 'hl.dsp.window.swap({ direction = "left" })'
+group = "Hyprland dispatchers"
+switch = "binds.swap"
+wrap = "wrap.swap"
+label = "Swap by direction"
+description = "Swaps with the window focus in that direction goes to."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.swap({ direction = "left" })'
+label = "Swap left"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.swap({ direction = "right" })'
+label = "Swap right"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.swap({ direction = "up" })'
+label = "Swap up"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.swap({ direction = "down" })'
+label = "Swap down"
+
+[[dispatcher]]
+name = "swap_next"
+readme = 'hl.dsp.window.swap({ next = true })'
+group = "Hyprland dispatchers"
+switch = "binds.swap_next"
+wrap = "wrap.swap_next"
+label = "Swap next or previous"
+description = "Swaps with the next or previous window on the Chain; focus stays on the swapped window."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.swap({ next = true })'
+label = "Swap with next"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.swap({ prev = true })'
+label = "Swap with previous"
+
+[[dispatcher]]
+name = "cycle_next"
+readme = 'hl.dsp.window.cycle_next()'
+group = "Hyprland dispatchers"
+switch = "binds.cycle_next"
+wrap = "wrap.cycle_next"
+label = "Cycle windows"
+description = "Focuses the next or previous window on the Cycle: the Chain, then the floating windows."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.cycle_next()'
+label = "Cycle next"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.cycle_next({ next = false })'
+label = "Cycle previous"
+
+[[dispatcher]]
+name = "move_direction"
+readme = 'hl.dsp.window.move({ direction = "left" })'
+group = "Hyprland dispatchers"
+wrap = "wrap.move"
+label = "Move by direction"
+description = "Moves the window between zones and Rows along the Chain, swapping only where there is no room."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.move({ direction = "left" })'
+label = "Move left"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.move({ direction = "right" })'
+label = "Move right"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.move({ direction = "up" })'
+label = "Move up"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.move({ direction = "down" })'
+label = "Move down"
+
+[[dispatcher]]
+name = "drag"
+readme = 'hl.dsp.window.drag()'
+group = "Hyprland dispatchers"
+label = "Drag a window"
+description = "Drop onto a window to swap, onto the bottom of a zone to add a Row, or into an empty zone."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.drag()'
+label = "Drag"
+options = { mouse = true }
+
+[[dispatcher]]
+name = "resize"
+readme = 'hl.dsp.window.resize()'
+group = "Hyprland dispatchers"
+label = "Resize with the mouse"
+description = "Drags the nearest Divider or Row edge; the new sizes are kept."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.window.resize()'
+label = "Drag resize"
+options = { mouse = true }
+
+[[dispatcher]]
+name = "focusmaster"
+readme = 'hl.dsp.layout("focusmaster")'
+group = "Hyprland dispatchers"
+label = "Focus Master"
+description = "Focuses Master. On Master, focuses the next window in Fill order, stays, or goes back."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("focusmaster")'
+label = "Focus Master, or the next window"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("focusmaster master")'
+label = "Focus Master"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("focusmaster previous")'
+label = "Focus Master, or back"
+
+[[dispatcher]]
+name = "swapwithmaster"
+readme = 'hl.dsp.layout("swapwithmaster")'
+group = "Hyprland dispatchers"
+label = "Swap with Master"
+description = "Swaps the window with Master. On Master, swaps with the next window in Fill order."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("swapwithmaster")'
+label = "Swap with Master"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("swapwithmaster master")'
+label = "Swap with Master, focus Master"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("swapwithmaster child")'
+label = "Swap with Master, focus the other"
+
+[[dispatcher]]
+name = "cyclenext_layout"
+readme = 'hl.dsp.layout("cyclenext")'
+group = "Hyprland dispatchers"
+wrap = "wrap.cycle_next"
+label = "Focus next tile"
+description = "Focuses the next or previous tile on the Chain."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("cyclenext")'
+label = "Next tile"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("cycleprev")'
+label = "Previous tile"
+
+[[dispatcher]]
+name = "swapnext_layout"
+readme = 'hl.dsp.layout("swapnext")'
+group = "Hyprland dispatchers"
+wrap = "wrap.swap_next"
+label = "Swap with next tile"
+description = "Swaps with the next or previous tile on the Chain; focus stays on the swapped window."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("swapnext")'
+label = "Swap with next tile"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("swapprev")'
+label = "Swap with previous tile"
+
+# ---------------------------------------------------------------- threecol dispatchers
+
+[[dispatcher]]
+name = "chain_focus"
+readme = 'hl.dsp.layout("focus l")'
+group = "threecol dispatchers"
+wrap = "wrap.focus"
+label = "Chain focus"
+description = "Focus along the Chain and a side zone's Rows, without hooks. On a floating window, Hyprland's focus."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("focus l")'
+label = "Chain focus left"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("focus r")'
+label = "Chain focus right"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("focus u")'
+label = "Chain focus up"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("focus d")'
+label = "Chain focus down"
+
+[[dispatcher]]
+name = "chain_move"
+readme = 'hl.dsp.layout("move l")'
+group = "threecol dispatchers"
+wrap = "wrap.move"
+label = "Chain move"
+description = "Moves the focused tile as move by direction does."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("move l")'
+label = "Chain move left"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("move r")'
+label = "Chain move right"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("move u")'
+label = "Chain move up"
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("move d")'
+label = "Chain move down"
+
+[[dispatcher]]
+name = "resize_width"
+readme = 'hl.dsp.layout("resize wider")'
+group = "threecol dispatchers"
+label = "Step resize width"
+description = "Makes the focused zone one step wider or narrower."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("resize wider")'
+label = "Wider"
+options = { repeating = true }
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("resize narrower")'
+label = "Narrower"
+options = { repeating = true }
+
+[[dispatcher]]
+name = "resize_height"
+readme = 'hl.dsp.layout("resize taller")'
+group = "threecol dispatchers"
+label = "Step resize height"
+description = "Makes the focused Row one step taller or shorter; the other Rows give way."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("resize taller")'
+label = "Taller"
+options = { repeating = true }
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("resize shorter")'
+label = "Shorter"
+options = { repeating = true }
+
+[[dispatcher]]
+name = "reset"
+readme = 'hl.dsp.layout("reset")'
+group = "threecol dispatchers"
+label = "Reset sizes"
+description = "Puts the workspace's Dividers back to the settings and makes the Rows equal."
+gif = ""
+
+[[dispatcher.target]]
+lua = 'hl.dsp.layout("reset")'
+label = "Reset"
