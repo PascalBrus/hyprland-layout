@@ -3,6 +3,7 @@
     hypr.focus_window(pid)   # focus this process's window
     layouts = hypr.layouts() # which layout a workspace string uses
     layouts.not_threecol("name:web")
+    hypr.binds()             # hyprctl binds -j, for clashes.outside
 
     hypr.running()               # a Hyprland session hyprctl can reach
     hypr.option("left_rows")     # plugin:threecol:left_rows's live value, or None
@@ -18,7 +19,7 @@ import os
 import shutil
 import subprocess
 
-import keys
+import clashes
 
 
 def focus_window(pid: int) -> None:
@@ -113,9 +114,10 @@ def option_value(reply):
     return None
 
 
-# Hyprland's modifier mask bits (HL/src/input/Keys.hpp), by the name keys writes.
-_MODMASK = (("SHIFT", 1), ("CAPS", 2), ("CTRL", 4), ("ALT", 8), ("MOD2", 16), ("MOD3", 32),
-            ("SUPER", 64), ("MOD5", 128))
+def binds() -> list:
+    """`hyprctl binds -j`: every bind Hyprland holds now; [] outside a Hyprland session."""
+    found = _json("binds")
+    return found if isinstance(found, list) else []
 
 
 class KeyGrab:
@@ -140,7 +142,7 @@ class KeyGrab:
         reserved = []
         for bind in _binds(binds or ""):
             if "dont_inhibit" in bind.get("flags", "").split(", "):
-                combo = _combo(bind)
+                combo = clashes.live_combo(bind)
                 if combo and combo not in reserved:
                     reserved.append(combo)
         blocked = None
@@ -163,16 +165,6 @@ def _binds(text: str) -> list:
         if fields:
             binds.append(fields)
     return binds
-
-
-def _combo(bind: dict) -> str | None:
-    """A bind's combo in the one spelling keys.parse gives, or None."""
-    try:
-        mask = int(bind.get("modmask", "0"))
-        key = f"code:{bind['keycode']}" if bind.get("keycode", "0") != "0" else bind.get("key", "")
-        return keys.parse(" + ".join([*(name for name, bit in _MODMASK if mask & bit), key]))
-    except (ValueError, KeyError):
-        return None
 
 
 def key_grab(pid: int) -> KeyGrab:

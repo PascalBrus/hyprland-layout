@@ -14,10 +14,12 @@ overrides, the combos per Bind target, and what is unsaved.
     m.clear_override("2", "left_rows")       # back to global
     m.workspaces(), m.overrides(), m.changed_overrides()
 
-    m.add_combo(lua, "super + h")          # ComboError if it doesn't parse
+    move = m.add_combo(lua, "super + h")   # ComboError if it doesn't parse
+    m.undo_move(move)                      # a Move: taken from another target
     m.remove_combo(lua, 0)
     m.set_option(lua, 0, "locked", True)   # a switch, or the description
     m.combos(lua), m.binds(), m.keys_text(dispatcher), m.changed_targets()
+    m.saved_combos(), m.label(lua)
 
 A value differs from its saved one or it doesn't: changing a value back
 makes it clean again; the same goes for a Bind target's combos. A workspace
@@ -25,6 +27,7 @@ stays listed until Save, even with no overrides left; Save drops it.
 """
 
 from catalogue import Catalogue, Dispatcher, valid
+from clashes import Move, take, undo
 from keys import DESCRIPTION, FIXED, SWITCHES, Bind, ComboError, parse
 
 # Fractions are kept to this many places, so 0.1 + 0.15 from a control
@@ -147,15 +150,31 @@ class Model:
         """Bind target Lua -> [Bind], for the Settings file."""
         return {lua: list(b) for lua, b in self._combos.items()}
 
-    def add_combo(self, lua: str, text: str) -> Bind:
-        """Add a typed combo to the target, with the target's default options."""
+    def saved_combos(self) -> set[str]:
+        """The combos the saved Settings file binds: the `own` of clashes.outside."""
+        return {b.combo for binds in self._saved_combos.values() for b in binds}
+
+    def add_combo(self, lua: str, text: str) -> Move | None:
+        """Add a typed combo to the target, with the target's default options.
+
+        Another target holding the combo loses it (clashes.take); the Move
+        returned says which, for undo_move. Binds outside the app don't
+        stop it: they are warned about (clashes.doubles).
+        """
         target, _ = self._targets[lua]
         combo = parse(text, mouse=bool(target.options.get("mouse")))
         if any(b.combo == combo for b in self.combos(lua)):
             raise ComboError(f"{combo} is already a combo of {target.label}")
-        bind = Bind(combo, dict(target.options))
-        self._put(lua, self.combos(lua) + (bind,))
-        return bind
+        self._combos, move = take(self._combos, lua, Bind(combo, dict(target.options)))
+        return move
+
+    def undo_move(self, move: Move) -> None:
+        """The Undo toast: both targets back as they were before the move."""
+        self._combos = undo(self._combos, move)
+
+    def label(self, lua: str) -> str:
+        """A Bind target's label, as the app shows it."""
+        return self._targets[lua][0].label
 
     def remove_combo(self, lua: str, index: int) -> None:
         combos = list(self.combos(lua))
