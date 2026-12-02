@@ -137,3 +137,24 @@ Left for the author:
 - Hook failure is checked live only for `moveFocus` (#83 `hook_failure`). The swap in direction, `swapNext` and `cycleNext` hooks share the code path but weren't failed live.
 - `live85.py`'s Hyprland comparisons leave floating windows' places out (only their state counts), so they don't catch a floating window that moves.
 - This section says the nested harness can't run the drop checks, but `live85.py --mouse` has them, with the nested ALT binds. They weren't run for #85; decide whether to keep them.
+
+## #105: the Settings app, minimal (2026-12-02)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9, default `plugin:threecol:*` values.
+- The app from the #105 commit (on `576c250`), run as `python3 settings/app.py --config nest/s105/hyprland.lua`, so its Settings file is `nest/s105/threecol-settings.lua`.
+- Run with [`live105.py`](live105.py). Controls are driven over AT-SPI; no key is pressed and the mouse doesn't move.
+
+**Result: 6 of 6 pass.**
+
+| Check | Seen | Result |
+|---|---|---|
+| `second_launch` | With T1 focused, a second launch exits, leaves one app window and puts focus on it | PASS |
+| `save_and_read_back` | `left_width` 0.3: "Unsaved changes", Save enabled; after Save: "Saved", the file sets `left_width = 0.3,` and no defaults, `luac -p` passes; the next start shows 0.3 and is clean | PASS |
+| `change_back_is_clean` | 0.25 → 0.4 → 0.25 leaves "Saved" and Save disabled | PASS |
+| `out_of_range` | Setting 1.7 leaves at most 1.0; the range is 0 to 1 | PASS |
+| `preview_and_revert` | **Settings file** opens a dialog and writes nothing; the revert button brings 0.35 back to 0.25 and the title to "Saved" | PASS |
+| `search` | `swap_next` shows only Looping and Hyprland behaviour switches; `swapwithmaster child` only Hyprland dispatchers; clearing shows all six | PASS |
+
+A second launch needs `hyprctl dispatch` for the focus. With GTK's `present()` alone, Hyprland only marked the window urgent (`urgent>>` on socket2, focus stayed on T1): it focuses on an xdg-activation request only with `misc:focus_on_activate` and a token from a recent input event (`src/protocols/XDGActivation.cpp`, `CWindow::activate` in `src/desktop/view/window/Window.cpp`). So the app also focuses its window by pid (`settings/hypr.py`).
+
+Not checked live: the text inside the **Settings file** dialog, which GTK doesn't expose over AT-SPI; it is `settings_file.write()`, covered by `settings/tests/test_settings_file.py`. The look of the window wasn't checked from here: a screenshot needs the nested window on screen in the outer session.

@@ -1,0 +1,348 @@
+"""threecol-settings: the Settings app's window (GTK 4 and libadwaita).
+
+    python3 settings/app.py [--config PATH/hyprland.lua]
+
+The thin GTK layer over catalogue, model, controls, search, settings_file
+and config_locate. It isn't unit-tested; it is checked by running it.
+"""
+
+import argparse
+import os
+import sys
+from pathlib import Path
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Adw", "1")
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).parent))
+import catalogue  # noqa: E402
+import hypr  # noqa: E402
+import settings_file  # noqa: E402
+from config_locate import settings_path  # noqa: E402
+from controls import control  # noqa: E402
+from model import Model, text_of  # noqa: E402
+from search import hits  # noqa: E402
+
+APP_ID = "io.github.PascalBrus.ThreecolSettings"
+TITLE = "threecol settings"
+DOT = "●"
+
+CSS = """
+.dirty-dot { color: @accent_color; font-size: 0.7em; }
+.gif-placeholder { min-height: 180px; }
+"""
+
+
+class App(Adw.Application):
+    def __init__(self, path: Path):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.path = path
+
+    def do_startup(self):
+        Adw.Application.do_startup(self)
+        css = Gtk.CssProvider()
+        css.load_from_string(CSS)
+        Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), css,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        self.set_accels_for_action("win.save", ["<Control>s"])
+
+    def do_activate(self):
+        # A second launch lands here in the first copy: bring its window forward.
+        window = self.props.active_window
+        if window is None:
+            Window(self, self.path).present()
+            return
+        window.present()
+        hypr.focus_window(os.getpid())
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, app: App, path: Path):
+        super().__init__(application=app, default_width=1150, default_height=760)
+        self.path = path
+        self.cat = catalogue.load()
+        saved, unreadable = {}, None
+        try:
+            saved = settings_file.read(self.cat, path.read_text())
+        except FileNotFoundError:
+            pass
+        except (OSError, UnicodeDecodeError) as e:
+            unreadable = f"Couldn't read {path.name}, starting from the defaults: {getattr(e, 'strerror', None) or e}"
+        self.model = Model(self.cat, saved)
+        self.settings = {s.name: s for s in self.cat.settings}
+        self.selected = self.cat.settings[0]
+        self.expanded = {group: True for group in self.cat.groups}  # for the session
+        self.searching = False
+
+        self.save_action = Gio.SimpleAction.new("save", None)
+        self.save_action.connect("activate", lambda *_: self.save())
+        self.add_action(self.save_action)
+
+        self.title = Adw.WindowTitle(title=TITLE)
+        header = Adw.HeaderBar(title_widget=self.title)
+        save = Gtk.Button(label="Save", action_name="win.save", tooltip_text="Save (Ctrl+S)")
+        save.add_css_class("suggested-action")
+        header.pack_end(save)
+        preview = Gtk.Button(label="Settings file", tooltip_text="What Save would write")
+        preview.connect("clicked", lambda *_: self.show_file())
+        header.pack_start(preview)
+
+        self.toasts = Adw.ToastOverlay(child=self._body())
+        view = Adw.ToolbarView(content=self.toasts)
+        view.add_top_bar(header)
+        self.set_content(view)
+        self.refresh()
+        self.show_inspector()
+        if unreadable:
+            self.toasts.add_toast(Adw.Toast(title=unreadable, timeout=0))
+
+    # ── the list ─────────────────────────────────────────────────────────
+
+    def _body(self):
+        self.search = Gtk.SearchEntry(placeholder_text="Search settings and dispatchers", margin_start=12,
+                                      margin_end=12, margin_top=12, margin_bottom=6)
+        self.search.connect("search-changed", lambda *_: self.apply_search())
+
+        sections = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, margin_start=12, margin_end=12,
+                               margin_bottom=12, valign=Gtk.Align.START)
+        sections.add_css_class("boxed-list")
+        self.sections = {}  # group -> (expander, count label, dot label)
+        self.rows = {}  # entry key -> (row, value label, dot label)
+        for group in self.cat.groups:
+            expander = Adw.ExpanderRow(title=group, expanded=True, use_markup=False)
+            count = Gtk.Label(css_classes=["dim-label"])
+            dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], tooltip_text="Holds unsaved changes")
+            expander.add_suffix(dot)
+            expander.add_suffix(count)
+            expander.connect("notify::expanded", self.on_expanded, group)
+            self.sections[group] = (expander, count, dot)
+            sections.append(expander)
+        for entry in (*self.cat.settings, *self.cat.dispatchers):
+            row = Adw.ActionRow(title=entry.label, activatable=True, use_markup=False)
+            value = Gtk.Label(css_classes=["dim-label"])
+            dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], tooltip_text="Unsaved change")
+            row.add_suffix(value)
+            row.add_suffix(dot)
+            row.connect("activated", lambda _row, e=entry: self.select(e))
+            self.sections[entry.group][0].add_row(row)
+            self.rows[_key(entry)] = (row, value, dot)
+
+        scroll = Gtk.ScrolledWindow(child=sections, vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        left = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        left.append(self.search)
+        left.append(scroll)
+
+        self.inspector = Adw.Bin()
+        right = Gtk.ScrolledWindow(child=self.inspector, hexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
+        paned = Gtk.Paned(start_child=left, end_child=right, position=430, shrink_start_child=False,
+                          shrink_end_child=False)
+        return paned
+
+    def on_expanded(self, expander, _pspec, group):
+        if not self.searching:
+            self.expanded[group] = expander.get_expanded()
+        self.refresh()
+
+    def apply_search(self):
+        query = self.search.get_text()
+        was_searching, self.searching = self.searching, bool(query.strip())
+        found = hits(self.cat, query)
+        shown = {_key(e) for entries in found.values() for e in entries}
+        for key, (row, _value, _dot) in self.rows.items():
+            row.set_visible(key in shown)
+        for group, (expander, _count, _dot) in self.sections.items():
+            expander.set_visible(group in found)
+            if not self.searching:
+                expander.set_expanded(self.expanded[group])
+            elif not was_searching:
+                expander.set_expanded(True)
+        self.refresh()
+
+    def select(self, entry):
+        self.selected = entry
+        self.show_inspector()
+
+    # ── state shown everywhere ───────────────────────────────────────────
+
+    def refresh(self):
+        changed = self.model.changed()
+        self.title.set_subtitle("Unsaved changes" if changed else "Saved")
+        self.save_action.set_enabled(bool(changed))
+        for entry in self.cat.settings:
+            _row, value, dot = self.rows[_key(entry)]
+            value.set_label(self.model.text(entry.name))
+            dot.set_visible(entry.name in changed)
+        for entry in self.cat.dispatchers:
+            _row, value, dot = self.rows[_key(entry)]
+            value.set_label("no keys")
+            dot.set_visible(False)
+        groups = self.model.changed_groups()
+        for group, (expander, count, dot) in self.sections.items():
+            collapsed = not expander.get_expanded()
+            rows = [row for key, (row, _v, _d) in self.rows.items() if self._group(key) == group]
+            count.set_label(str(sum(row.get_visible() for row in rows)))
+            count.set_visible(collapsed)
+            dot.set_visible(collapsed and group in groups)
+        if hasattr(self, "reset_button") and isinstance(self.selected, catalogue.Setting):
+            self.reset_button.set_visible(self.selected.name in changed)
+
+    def _group(self, key):
+        kind, name = key
+        if kind == "setting":
+            return self.settings[name].group
+        return next(d.group for d in self.cat.dispatchers if d.readme == name)
+
+    # ── the inspector ────────────────────────────────────────────────────
+
+    def show_inspector(self):
+        entry = self.selected
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=18, margin_end=18,
+                      margin_top=18, margin_bottom=18)
+        gif = Gtk.Label(label="GIF to come", css_classes=["card", "dim-label", "gif-placeholder"])
+        box.append(gif)
+        box.append(Gtk.Label(label=entry.label, xalign=0, css_classes=["title-2"]))
+        box.append(Gtk.Label(label=entry.description, xalign=0, wrap=True))
+        if isinstance(entry, catalogue.Setting):
+            scope = "per workspace" if entry.per_workspace else "global only"
+            line = f"{entry.name} · default {text_of(entry.default)} · {scope}"
+            box.append(Gtk.Label(label=line, xalign=0, selectable=True, css_classes=["dim-label", "monospace"]))
+            box.append(self._setting_group(entry))
+        else:
+            box.append(Gtk.Label(label=entry.readme, xalign=0, selectable=True,
+                                 css_classes=["dim-label", "monospace"]))
+            keys = Adw.PreferencesGroup(title="Keys")
+            for target in entry.targets:
+                row = Adw.ActionRow(title=target.label, subtitle=target.lua, use_markup=False,
+                                    subtitle_selectable=True)
+                row.add_suffix(Gtk.Label(label="no keys", css_classes=["dim-label"]))
+                keys.add(row)
+            box.append(keys)
+        self.inspector.set_child(box)
+
+    def _setting_group(self, setting):
+        group = Adw.PreferencesGroup()
+        row = Adw.ActionRow(title="All workspaces")
+        self.reset_button = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER,
+                                       tooltip_text="Back to the saved value", css_classes=["flat"])
+        self.reset_button.connect("clicked", lambda *_: self.revert(setting.name))
+        self.reset_button.update_property([Gtk.AccessibleProperty.LABEL], ["Back to the saved value"])
+        row.add_suffix(self.reset_button)
+        for widget in self._control(setting):
+            row.add_suffix(widget)
+        group.add(row)
+        self.refresh()
+        return group
+
+    def _control(self, setting):
+        c = control(setting)
+        name, value = setting.name, self.model.value(setting.name)
+        if c.widget == "switch":
+            switch = Gtk.Switch(active=value, valign=Gtk.Align.CENTER)
+            switch.connect("notify::active", lambda w, _p: self.change(name, w.get_active()))
+            return [switch]
+        if c.widget == "side":
+            left = Gtk.ToggleButton(label="Left", active=value == "left")
+            right = Gtk.ToggleButton(label="Right", active=value == "right", group=left)
+            left.connect("toggled", lambda w: w.get_active() and self.change(name, "left"))
+            right.connect("toggled", lambda w: w.get_active() and self.change(name, "right"))
+            linked = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
+            linked.append(left)
+            linked.append(right)
+            return [linked]
+        # Turning Unlimited off starts from one Row, not 0, which removes the zone.
+        number = max(c.low, 1) if value == "unlimited" else value
+        adjustment = Gtk.Adjustment(value=number, lower=c.low, upper=c.high, step_increment=c.step,
+                                    page_increment=c.step * 10)
+        spin = Gtk.SpinButton(adjustment=adjustment, digits=c.digits, numeric=True, valign=Gtk.Align.CENTER,
+                              update_policy=Gtk.SpinButtonUpdatePolicy.IF_VALID)
+        if c.widget == "rows" and not c.unlimited:
+            adjustment.connect("value-changed", lambda a: self.change(name, int(a.get_value())))
+            return [spin]
+        if c.widget == "rows":
+            unlimited = Gtk.ToggleButton(label="Unlimited", active=value == "unlimited", valign=Gtk.Align.CENTER)
+            spin.set_sensitive(value != "unlimited")
+
+            def rows_changed(*_):
+                spin.set_sensitive(not unlimited.get_active())
+                self.change(name, "unlimited" if unlimited.get_active() else int(spin.get_value()))
+
+            unlimited.connect("toggled", rows_changed)
+            adjustment.connect("value-changed", rows_changed)
+            return [spin, unlimited]
+        adjustment.connect("value-changed", lambda a: self.change(name, a.get_value()))
+        if c.widget == "slider":
+            scale = Gtk.Scale(adjustment=adjustment, digits=c.digits, draw_value=False, width_request=220,
+                              valign=Gtk.Align.CENTER)
+            return [scale, spin]
+        return [spin]
+
+    def change(self, name, value):
+        self.model.set(name, value)
+        self.refresh()
+
+    def revert(self, name):
+        self.model.revert(name)
+        self.show_inspector()
+        self.refresh()
+
+    # ── the Settings file ────────────────────────────────────────────────
+
+    def show_file(self):
+        text = Gtk.TextView(editable=False, monospace=True, cursor_visible=False, top_margin=12,
+                            bottom_margin=12, left_margin=12, right_margin=12)
+        text.get_buffer().set_text(settings_file.write(self.cat, self.model.values()))
+        header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Settings file", subtitle=str(self.path)))
+        view = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=text, vexpand=True))
+        view.add_top_bar(header)
+        Adw.Dialog(child=view, content_width=720, content_height=560).present(self)
+
+    def save(self):
+        lua = settings_file.write(self.cat, self.model.values())
+        try:
+            old = self.path.read_text()
+        except (OSError, UnicodeDecodeError):
+            old = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            # In place, never temp-and-rename: Hyprland watches this file (#98).
+            with open(self.path, "w") as f:
+                f.write(lua)
+        except OSError as e:
+            self.restore(old)
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't save: {e.strerror}", timeout=0))
+            return
+        self.model.mark_saved()
+        self.refresh()
+        self.toasts.add_toast(Adw.Toast(title="Saved"))
+
+    def restore(self, old):
+        """Put back the file a failed Save truncated, as far as that works."""
+        if old is None:
+            return
+        try:
+            with open(self.path, "w") as f:
+                f.write(old)
+        except OSError:
+            pass
+
+
+def _key(entry):
+    if isinstance(entry, catalogue.Setting):
+        return ("setting", entry.name)
+    return ("dispatcher", entry.readme)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(prog="threecol-settings", description="Settings for the threecol layout")
+    parser.add_argument("--config", metavar="PATH", help="the hyprland.lua whose folder holds the Settings file")
+    args = parser.parse_args(argv)
+    GLib.set_prgname("threecol-settings")
+    GLib.set_application_name(TITLE)
+    return App(settings_path(args.config, os.environ)).run([sys.argv[0]])
+
+
+if __name__ == "__main__":
+    sys.exit(main())

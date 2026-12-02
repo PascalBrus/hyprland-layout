@@ -1,6 +1,6 @@
 import pytest
 
-from catalogue import CatalogueError, loads
+from catalogue import CatalogueError, load, loads, valid
 
 GROUPS = 'groups = ["Shape", "Limits & resizing"]\n'
 
@@ -228,3 +228,13 @@ def test_rejects_a_setting_field_of_the_wrong_shape(old, new, message):
 def test_rejects_a_dispatcher_field_of_the_wrong_shape(old, new, message):
     with pytest.raises(CatalogueError, match=message):
         loads(BINDS_GROUPS + SWITCHES + FOCUS.replace(old, new))
+
+
+def test_valid_says_which_values_a_setting_may_take():
+    by_name = {s.name: s for s in load().settings}
+
+    assert valid(by_name["left_width"], 0.4) and not valid(by_name["left_width"], 1.5)
+    assert valid(by_name["left_rows"], 0) and valid(by_name["left_rows"], "unlimited")
+    assert not valid(by_name["left_rows"], -1) and not valid(by_name["left_rows"], 1.5)
+    assert valid(by_name["fill_first"], "right") and not valid(by_name["fill_first"], "middle")
+    assert valid(by_name["persist"], False) and not valid(by_name["persist"], 0)

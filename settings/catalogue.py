@@ -4,7 +4,7 @@
     cat = loads(text)       # the same, from TOML text
 
 Both return a frozen Catalogue or raise CatalogueError naming the entry at
-fault. Rules across settings (Centred Master's equal widths, min_row_height
+fault. valid(setting, value) says whether a value is one the setting may take. Rules across settings (Centred Master's equal widths, min_row_height
 capping Row limits) aren't checked here; they belong to the resolve port.
 """
 
@@ -183,6 +183,15 @@ def _target(entry: _Entry) -> BindTarget:
         if not isinstance(value, bool):
             raise CatalogueError(f"{entry.name}: option {option!r} is not true or false")
     return BindTarget(lua=entry["lua"], label=entry["label"], options=options)
+
+
+def valid(setting: Setting, value) -> bool:
+    """Whether value is one the setting may take."""
+    if setting.kind in RANGED:
+        return _in_range(setting.kind, value, *setting.range)
+    if setting.kind == "side":
+        return value in SIDES
+    return isinstance(value, bool)
 
 
 def _is_range(kind: str, rng) -> bool:
