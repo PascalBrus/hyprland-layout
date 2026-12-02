@@ -5,8 +5,7 @@
 The user's config is a small tree in nest/s111/ (hyprland.lua, which
 requires core/general.lua and core/workspaces.lua). The nested Hyprland runs
 it through nest/extra.lua, then the Settings file nest/s111/threecol-settings.lua
-when there is one, as the require the app adds would (with its guard taken
-out: hl.plugin.threecol is always nil, see user_config). The app opens on the
+when there is one, as the require the app adds would. The app opens on the
 nested workspace 1 with --config nest/s111/hyprland.lua and is driven through
 AT-SPI, as in live105.py: no key is pressed and the mouse never moves.
 
@@ -102,16 +101,12 @@ def user_config(general=None):
         path = os.path.join(DIR, name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         open(path, "w").write(general if general and name == "core/general.lua" else text)
-    # The Settings file's guard, hl.plugin.threecol ~= nil, is never true:
-    # threecol registers no Lua function, so hl.plugin.threecol stays nil (found
-    # in this check). Load it with the guard taken out, as a working guard would.
     n.extra(f'package.path = "{DIR}/?.lua;" .. package.path\n'
             f'dofile("{CONFIG}")\n'
             f'local f = io.open("{FILE}")\n'
             'if f then\n'
-            '    local text = f:read("a"):gsub("if hl.plugin.threecol ~= nil then", "do")\n'
             '    f:close()\n'
-            '    load(text)()\n'
+            f'    dofile("{FILE}")\n'
             'end')
     n.reload()
 
