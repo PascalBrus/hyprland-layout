@@ -23,6 +23,7 @@ import hypr  # noqa: E402
 import settings_file  # noqa: E402
 from config_locate import settings_path  # noqa: E402
 from controls import control  # noqa: E402
+from gif_view import gif_view  # noqa: E402
 from model import Model, text_of  # noqa: E402
 from search import hits  # noqa: E402
 
@@ -201,8 +202,7 @@ class Window(Adw.ApplicationWindow):
         entry = self.selected
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=18, margin_end=18,
                       margin_top=18, margin_bottom=18)
-        gif = Gtk.Label(label="GIF to come", css_classes=["card", "dim-label", "gif-placeholder"])
-        box.append(gif)
+        box.append(gif_view(entry.gif, entry.label))
         box.append(Gtk.Label(label=entry.label, xalign=0, css_classes=["title-2"]))
         box.append(Gtk.Label(label=entry.description, xalign=0, wrap=True))
         if isinstance(entry, catalogue.Setting):
