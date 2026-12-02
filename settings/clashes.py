@@ -9,9 +9,10 @@ in the one spelling keys.parse gives clash when they are equal.
 `combos` is Bind target Lua -> tuple of Bind, as the Model holds them.
 """
 
+import re
 from dataclasses import dataclass
 
-from keys import Bind
+from keys import Bind, ComboError, parse
 
 
 @dataclass(frozen=True)
@@ -48,3 +49,62 @@ def undo(combos: dict, move: Move) -> dict:
     if all(b.combo != move.combo for b in old):
         out[move.taken_from] = old[:move.index] + (move.bind,) + old[move.index:]
     return {k: v for k, v in out.items() if v}
+
+
+# ── binds outside the app ────────────────────────────────────────────────
+
+@dataclass(frozen=True)
+class Other:
+    """Another bind on a combo: what it runs, and its file:line when known.
+
+    hyprctl knows only the dispatcher's name (exec_cmd, not the command) and
+    no file; the import of the user's files can give both.
+    """
+    what: str
+    where: str | None = None
+
+
+# Hyprland's modifier mask bits (HL/src/devices/IKeyboard.hpp), in the order
+# keys.parse writes them.
+_MASKS = (("SUPER", 64), ("CTRL", 4), ("ALT", 8), ("SHIFT", 1), ("CAPS", 2), ("MOD2", 16), ("MOD3", 32),
+          ("MOD5", 128))
+
+
+def live_combo(entry: dict) -> str:
+    """A `hyprctl binds -j` entry's combo, in the one spelling keys.parse gives."""
+    key = entry.get("key") or f"code:{entry.get('keycode', 0)}"
+    text = " + ".join([*(name for name, bit in _MASKS if entry.get("modmask", 0) & bit), key])
+    try:
+        return parse(text)
+    except ComboError:
+        return text
+
+
+def _what(entry: dict) -> str:
+    if entry.get("has_description") and entry.get("description"):
+        return entry["description"]
+    dispatcher = entry.get("dispatcher", "")
+    if m := re.fullmatch(r"HL\.Dispatcher\((.*)\)", dispatcher):
+        return m[1]
+    if dispatcher.startswith("function"):
+        return "a Lua function"
+    return dispatcher
+
+
+def outside(live: list, own) -> dict:
+    """The binds outside the app: combo -> [Other], from `hyprctl binds -j`.
+
+    `own`: the combos the loaded Settings file binds. It loads last, so the
+    last live bind on each of them is the app's own and is left out. Binds
+    in a submap and catch-alls never clash. A reserved (dont_inhibit) bind
+    is like any other.
+    """
+    by_combo = {}
+    for entry in live:
+        if entry.get("submap") or entry.get("catch_all"):
+            continue
+        by_combo.setdefault(live_combo(entry), []).append(Other(_what(entry)))
+    for combo in set(own):
+        if combo in by_combo:
+            by_combo[combo].pop()
+    return {combo: others for combo, others in by_combo.items() if others}

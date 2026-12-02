@@ -2,6 +2,7 @@
 adds, and through clashes for the live binds Hyprland reports."""
 
 from catalogue import load
+from clashes import Other, outside
 from keys import Bind
 from model import Model
 
@@ -56,3 +57,47 @@ def test_after_the_move_is_final_removing_the_combo_leaves_both_without_it():
     m.remove_combo(FOCUS_LEFT, 0)
 
     assert m.combos(FOCUS_LEFT) == () and m.combos(FOCUS_DOWN) == ()
+
+
+# ── outside binds, from hyprctl binds -j ─────────────────────────────────
+
+def live(modmask, key, dispatcher="HL.Dispatcher(exec_cmd)", **more):
+    """One entry of `hyprctl binds -j` (Hyprland 0.57, Lua config), with what the rules don't read left out."""
+    entry = {"modmask": modmask, "key": key, "keycode": 0, "submap": "", "catch_all": False,
+             "description": "", "has_description": False, "dispatcher": dispatcher, "arg": "10"}
+    return entry | more
+
+
+def test_a_live_bind_is_named_in_the_one_spelling_with_what_it_runs():
+    found = outside([live(64, "j"), live(72, "Return", "HL.Dispatcher(focus)"),
+                     live(64, "mouse:272", "HL.Dispatcher(drag)"), live(1, "", keycode=36)], own=[])
+
+    assert found == {
+        "SUPER + J": [Other("exec_cmd")],
+        "SUPER + ALT + Return": [Other("focus")],
+        "SUPER + mouse:272": [Other("drag")],
+        "SHIFT + code:36": [Other("exec_cmd")],
+    }
+
+
+def test_a_live_bind_is_named_by_its_description_and_a_function_as_one():
+    found = outside([live(64, "J", "function: 0x55fd15cd2d80"),
+                     live(64, "K", description="terminal", has_description=True)], own=[])
+
+    assert found == {"SUPER + J": [Other("a Lua function")], "SUPER + K": [Other("terminal")]}
+
+
+def test_the_apps_own_bind_isnt_outside():
+    # The Settings file loads last, so its bind is the last one on the key.
+    found = outside([live(64, "J", "HL.Dispatcher(exec_cmd)"), live(64, "J", "HL.Dispatcher(focus)"),
+                     live(64, "H", "HL.Dispatcher(focus)")], own=["SUPER + J", "SUPER + H"])
+
+    assert found == {"SUPER + J": [Other("exec_cmd")]}
+
+
+def test_binds_in_a_submap_and_catch_alls_dont_clash():
+    assert outside([live(64, "J", submap="resize"), live(0, "", catch_all=True)], own=[]) == {}
+
+
+def test_a_reserved_bind_is_outside_like_any_other():
+    assert outside([live(64, "L", dont_inhibit=True)], own=[]) == {"SUPER + L": [Other("exec_cmd")]}
