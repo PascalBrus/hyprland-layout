@@ -16,6 +16,7 @@ Checks for the #79 sub-issues, run in the nested Hyprland of [`../since-46-live/
 | `live107.py` | #107: warnings from the `resolveSettings` port: the list badges on every setting involved, the inline warning with links to the other settings, its one-click fix, the count by Save, which a warning never disables, and a workspace-caused warning on that workspace's row |
 | `live109.py` | #109: Record mode in the Settings app. While a target records, SUPER + ALT + K (bound to touch a file) reaches the app as a combo and doesn't run, a `dont_inhibit` bind still runs and is listed as reserved, SUPER + SHIFT + 1 is recorded as such (not `exclam`), and Esc and focus loss both stop recording so the bind runs again. Presses keys on the nested instance only, through `vkbd` |
 | `vkbd.c` | For `live109.py`: a virtual keyboard (`zwp_virtual_keyboard_v1`) that presses combos on one compositor, given its Wayland socket. `live109.py` builds it into the harness and passes it the nested instance's socket only, refusing the outer session's |
+| `live118.py` | #118: each Shape, Limits & resizing and Looping setting with a GIF, opened with `--select`: its GIF in the inspector, named after its label, at full width and in proportion; each GIF file plays while shown and stops once hidden |
 | `hookblocker.cpp` | For `live83.py hook_failure`: a test plugin that holds the `moveFocus` hook. Build it as its header says, into the harness directory |
 
 ## Run

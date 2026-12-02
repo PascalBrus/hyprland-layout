@@ -47,7 +47,9 @@ def test_a_changed_shot_makes_only_its_gif_stale(tree):
 def test_a_changed_engine_makes_every_gif_stale(tree):
     append(tree / "settings/gifs/render.py", "# changed\n")
 
-    assert stamps.stale(tree) == ["readme_settings", "readme_tour", "widths"]
+    shots = sorted(p.stem for p in (tree / "settings/gifs/shots").glob("*.py"))
+    assert "readme_tour" in shots and "widths" in shots
+    assert stamps.stale(tree) == shots
 
 
 def test_a_new_shot_is_stale_until_built(tree):
