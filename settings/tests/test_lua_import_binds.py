@@ -150,3 +150,17 @@ def test_a_bind_for_a_dispatcher_it_cant_read_goes_to_couldnt_import(tmp_path):
         ("hyprland.lua:2", "SUPER + K: a bind that runs something it can't read; if it runs a threecol dispatcher,"
                            " redo it in the app"),
         ("hyprland.lua:3", "SUPER + J: the bind option description: DESC isn't a local it can read; left out")]
+
+
+def test_a_bind_in_a_loop_that_cant_be_a_targets_is_left_to_hyprctl(tmp_path):
+    found = read(CAT, entry(tmp_path, """\
+        for key = 1, 9 do
+            hl.bind("SUPER + " .. key, hl.dsp.focus({ workspace = key }))
+        end
+        hl.bind("switch:on:Lid Switch", function() end)
+        """))
+
+    assert found.binds == []
+    assert [(p.where, p.what) for p in found.couldnt] == [
+        ("hyprland.lua:4", "switch:on:Lid Switch: a bind that runs a Lua function; if it runs a threecol"
+                           " dispatcher, redo it in the app")]

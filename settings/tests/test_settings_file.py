@@ -5,7 +5,7 @@ import pytest
 
 from catalogue import load
 from keys import Bind
-from settings_file import read, read_binds, read_overrides, write
+from settings_file import read, read_binds, read_overrides, read_unbinds, write
 
 CAT = load()
 
@@ -216,6 +216,46 @@ hl.bind("SUPER + J", hl.dsp.focus({ direction = "left" }))
 hl.unbind("SUPER + R")
 hl.bind("SUPER + R", hl.dsp.layout("reset"))
 """
+
+
+def test_the_keys_import_found_are_unbound_in_the_users_spelling_before_the_binds():
+    lua = write(CAT, {}, binds={FOCUS_LEFT: [Bind("SUPER + H")]},
+                unbind=["MOD4 + H", "SHIFT + SUPER + L", "SUPER + R"])
+
+    assert lua == CONFIG_EMPTY + """
+hl.unbind("MOD4 + H") -- found by import
+hl.unbind("SHIFT + SUPER + L") -- found by import
+hl.unbind("SUPER + R") -- found by import
+hl.unbind("SUPER + H")
+hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))
+"""
+
+
+def test_a_key_import_found_stays_bound_when_a_bind_outside_the_app_uses_it():
+    # keep_bound: combos hyprctl lists outside binds on, spelling unknown;
+    # keep_keys: the spellings of the outside binds in the user's files.
+    lua = write(CAT, {}, binds={FOCUS_LEFT: [Bind("SUPER + H"), Bind("SUPER + J")]},
+                unbind=["MOD4 + H", "SUPER + J", "MOD4 + K", "SUPER+L"],
+                keep_bound={"SUPER + K"}, keep_keys={"super + j", "SUPER + L"})
+
+    assert lua == CONFIG_EMPTY + """
+hl.unbind("MOD4 + H") -- found by import
+-- hl.unbind("SUPER + J") -- found by import; kept: a bind outside the app uses it
+-- hl.unbind("MOD4 + K") -- found by import; kept: a bind outside the app uses it
+-- hl.unbind("SUPER+L") -- found by import; kept: a bind outside the app uses it
+hl.unbind("SUPER + H")
+hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))
+hl.bind("SUPER + J", hl.dsp.focus({ direction = "left" }))
+"""
+
+
+def test_the_keys_import_found_read_back_kept_or_not():
+    lua = write(CAT, {}, binds={FOCUS_LEFT: [Bind("SUPER + H")]}, unbind=["MOD4 + H", "SUPER + \"J\""],
+                keep_keys={'SUPER + "J"'})
+
+    assert read_unbinds(lua) == ["MOD4 + H", 'SUPER + "J"']
+    assert read_binds(CAT, lua) == {FOCUS_LEFT: [Bind("SUPER + H")]}
+    assert read_unbinds(write(CAT, {})) == []
 
 
 def test_a_combo_on_two_targets_is_unbound_once_so_both_binds_stay():

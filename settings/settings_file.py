@@ -5,6 +5,7 @@
     values = read(cat, lua)              # the settings the file sets
     overrides = read_overrides(cat, lua) # workspace -> {setting name -> value}
     binds = read_binds(cat, lua)         # Bind target Lua -> [Bind]
+    keys = read_unbinds(lua)             # the keys import found, unbound in the user's spelling
 
 write() gives the header, then pcall(hl.config, {...}) holding the values
 that differ from the Catalogue default, plus those in `always`: the settings
@@ -20,9 +21,13 @@ with the user's own rule for that string. A workspace with no overrides is
 left out. Then the binds: each combo as hl.unbind(key) and then
 hl.bind(key, <target Lua>, opts), so it replaces any earlier bind on that
 key, in Catalogue order and outside the pcall: they are Hyprland's own
-dispatchers and hl.dsp.layout messages, which load without threecol. A key a
-bind outside the app uses (keep_bound) is never unbound, so both run (#100);
-a key on two targets is unbound once, before the first. read(),
+dispatchers and hl.dsp.layout messages, which load without threecol. Before
+them, each key import found for these dispatchers (unbind) is unbound in the
+user's exact spelling, so a combo moved or cleared in the app leaves no old
+bind behind. A key a bind outside the app uses (keep_bound, keep_keys) is
+never unbound, so both run (#100); such an imported key is written as a
+comment, so it reads back. A key on two targets is unbound once, before the
+first. read(),
 read_overrides() and read_binds() understand the file write() makes; a line
 they don't own is ignored.
 """
@@ -30,7 +35,7 @@ they don't own is ignored.
 import re
 
 from catalogue import Catalogue, valid
-from keys import DESCRIPTION, FIXED, SWITCHES, Bind
+from keys import DESCRIPTION, FIXED, SWITCHES, Bind, ComboError, key_string, parse
 
 HEADER = "-- Written by threecol-settings; edits here are overwritten on Save."
 
@@ -38,20 +43,50 @@ _INDENT = "    "
 
 
 def write(cat: Catalogue, values: dict, overrides: dict | None = None, binds: dict | None = None,
-          always=frozenset(), keep_bound=()) -> str:
-    """keep_bound: the combos a bind outside the app uses (clashes.outside); their unbind is skipped."""
-    return _write_config(cat, values, overrides, always) + _write_binds(cat, binds or {}, set(keep_bound))
+          always=frozenset(), keep_bound=(), unbind=(), keep_keys=()) -> str:
+    """unbind: the keys import found for the dispatchers, in the user's spelling.
+
+    A key a bind outside the app uses is never unbound: keep_bound holds the
+    combos with such a bind whose spelling isn't known (from hyprctl), every
+    spelling of them is kept; keep_keys the spellings of those in the
+    user's files.
+    """
+    kept = _Kept(set(keep_bound), {key_string(k) for k in keep_keys})
+    return (_write_config(cat, values, overrides, always)
+            + _write_binds(cat, binds or {}, list(unbind), kept))
 
 
-def _write_binds(cat: Catalogue, binds: dict, keep_bound: set) -> str:
+class _Kept:
+    def __init__(self, combos: set, keys: set):
+        self.combos, self.keys = combos, keys
+
+    def __contains__(self, key: str) -> bool:
+        if key_string(key) in self.keys:
+            return True
+        try:
+            return parse(key) in self.combos
+        except ComboError:
+            return False
+
+
+FOUND = " -- found by import"
+KEPT = "; kept: a bind outside the app uses it"
+
+
+def _write_binds(cat: Catalogue, binds: dict, unbind: list, kept: _Kept) -> str:
     lines = []
+    for key in unbind:
+        if key in kept:
+            lines.append(f"-- hl.unbind({_lua(key)}){FOUND}{KEPT}")
+        else:
+            lines.append(f"hl.unbind({_lua(key)}){FOUND}")
     unbound = set()  # a combo on two targets is unbound once, before its first bind
     for d in cat.dispatchers:
         for target in d.targets:
             for b in binds.get(target.lua, ()):
                 key = _lua(b.combo)
                 opts = _options(b.options)
-                if b.combo not in keep_bound | unbound:
+                if b.combo not in unbound and b.combo not in kept:
                     lines.append(f"hl.unbind({key})")
                     unbound.add(b.combo)
                 lines.append(f"hl.bind({key}, {target.lua}{', ' + opts if opts else ''})")
@@ -228,6 +263,14 @@ def read_binds(cat: Catalogue, text: str) -> dict:
                 binds.setdefault(lua, []).append(Bind(combo, options))
             break
     return binds
+
+
+_UNBIND = re.compile(r'(?:-- )?hl\.unbind\(("(?:[^"\\]|\\.)*")\)' + re.escape(FOUND))
+
+
+def read_unbinds(text: str) -> list[str]:
+    """The keys import found, as write() was given them, kept or not."""
+    return [_unlua_string(m[1]) for line in text.splitlines() if (m := _UNBIND.match(line))]
 
 
 def _read_options(body: str) -> dict | None:
