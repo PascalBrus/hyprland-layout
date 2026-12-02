@@ -3,6 +3,7 @@ Settings file writes.
 
     parse("shift + super + h")              # "SUPER + SHIFT + H"
     parse("SUPER + mouse:272", mouse=True)  # a drag / resize combo
+    recorded(SUPER | SHIFT, "1")            # "SUPER + SHIFT + 1": a combo pressed in Record mode
     Bind("SUPER + H", {"repeating": True})  # a combo with its bind options
 
 parse raises ComboError, whose message the app shows, for a combo hl.bind
@@ -101,6 +102,73 @@ def _key(name: str) -> str:
     if found is None:
         raise ComboError(f"unknown key {name!r}")
     return found.upper() if re.fullmatch(r"[a-z]", found) else found
+
+
+# ── Record mode ──────────────────────────────────────────────────────────
+
+# GDK's modifier bits (GdkModifierType), each with the one name written for
+# it. Super can arrive as SUPER, HYPER or META, depending on the keymap;
+# Hyprland has one SUPER. Caps Lock (LOCK) being on is a state, not part of
+# a combo, and GDK doesn't report NumLock.
+_GDK_MODIFIERS = (
+    (1 << 26 | 1 << 27 | 1 << 28, "SUPER"),
+    (1 << 2, "CTRL"),
+    (1 << 3, "ALT"),
+    (1 << 0, "SHIFT"),
+)
+
+# Keys that only modify: while one of these is pressed, the combo isn't done.
+MODIFIER_KEYS = {
+    "Shift_L", "Shift_R", "Control_L", "Control_R", "Alt_L", "Alt_R", "Meta_L", "Meta_R",
+    "Super_L", "Super_R", "Hyper_L", "Hyper_R", "Caps_Lock", "Shift_Lock", "Num_Lock",
+    "ISO_Level3_Shift", "ISO_Level5_Shift", "ISO_Level3_Latch", "ISO_Level5_Latch", "Mode_switch",
+}
+
+CANCEL = "cancel"  # recorded(): Esc pressed on its own; recording stops with no combo
+
+
+def _modifier_names(mask: int) -> list[str]:
+    return [name for bits, name in _GDK_MODIFIERS if mask & bits]
+
+
+def recorded(mask: int, base: str) -> str | None:
+    """The combo a key press in Record mode makes, in the one spelling.
+
+    mask: the press's GDK modifier state. base: the key's keysym name on the
+    first layout with no modifiers applied (gdk_display_translate_key with
+    state 0 and group 0), which is how Hyprland matches a bind, so SHIFT + 1
+    is `1`, not `exclam`. None while only modifier keys are down; CANCEL for
+    Esc on its own.
+    """
+    if base in MODIFIER_KEYS:
+        return None
+    mods = _modifier_names(mask)
+    if base == "Escape" and not mods:
+        return CANCEL
+    return parse(" + ".join([*mods, base]))
+
+
+# GDK's button numbers for BTN_LEFT, BTN_MIDDLE and BTN_RIGHT. Every other
+# button is its Linux code - BTN_MISC (256) + 8; 4 to 7 were the scroll buttons.
+_GDK_BUTTONS = {1: FIRST_BUTTON, 2: FIRST_BUTTON + 2, 3: FIRST_BUTTON + 1}
+_GDK_OTHER_BUTTONS = 8
+
+
+def clicked(mask: int, button: int) -> str | None:
+    """The combo a click in Record mode makes for a mouse target, or None.
+
+    A click needs a modifier: a bind on a plain click would take every click.
+    """
+    mods = _modifier_names(mask)
+    if button in _GDK_BUTTONS:
+        code = _GDK_BUTTONS[button]
+    elif button >= _GDK_OTHER_BUTTONS:
+        code = button - _GDK_OTHER_BUTTONS + 256
+    else:
+        return None
+    if not mods or code < FIRST_BUTTON:
+        return None
+    return parse(" + ".join([*mods, f"mouse:{code}"]), mouse=True)
 
 
 # ── xkbcommon ────────────────────────────────────────────────────────────
