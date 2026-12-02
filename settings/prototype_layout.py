@@ -40,7 +40,7 @@ import gi
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 gi.require_version("GdkPixbuf", "2.0")
-from gi.repository import Adw, Gdk, GdkPixbuf, GLib, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, GdkPixbuf, Gio, GLib, Gtk  # noqa: E402
 
 warnings.filterwarnings("ignore", category=DeprecationWarning)
 
@@ -794,8 +794,34 @@ def variant_c(app):
             sorted([("dsp", d["key"], d["table"]) for d in DISPATCHERS], key=lambda i: i[2] == "threecol")
     value_labels = {}
 
+    collapsed = app.c_collapsed
+    heads = {}
+
+    def head_row(sect):
+        box = Gtk.Box(spacing=6, margin_top=10, margin_bottom=2)
+        arrow = Gtk.Image(icon_name="pan-down-symbolic")
+        box.append(arrow)
+        box.append(Gtk.Label(label=C_SECTIONS[sect], xalign=0, hexpand=True, css_classes=["heading"]))
+        count = Gtk.Label(css_classes=["dim-label", "caption"],
+                          label=str(sum(1 for i in items if i[2] == sect)))
+        box.append(count)
+        lr = Gtk.ListBoxRow(child=box, selectable=False, activatable=True,
+                            tooltip_text="Collapse or expand")
+        lr.item = ("head", sect, sect)
+        lr.arrow, lr.count = arrow, count
+        heads[sect] = lr
+        return lr
+
+    def paint_heads():
+        for sect, lr in heads.items():
+            c = sect in collapsed
+            lr.arrow.set_from_icon_name("pan-end-symbolic" if c else "pan-down-symbolic")
+            lr.count.set_visible(c)
+
     for kind, key, sect in items:
-        row = Gtk.Box(spacing=8, margin_top=4, margin_bottom=4)
+        if sect not in heads:
+            lb.append(head_row(sect))
+        row = Gtk.Box(spacing=8, margin_top=4, margin_bottom=4, margin_start=18)
         title = SET[key]["label"] if kind == "set" else DSP[key]["label"]
         row.append(Gtk.Label(label=title, xalign=0, hexpand=True, ellipsize=3))
         val = Gtk.Label(css_classes=["dim-label", "caption"], ellipsize=3, max_width_chars=14)
@@ -808,16 +834,32 @@ def variant_c(app):
                                                if kind == "dsp" else [SET[key]["desc"]])).lower()
         lb.append(lr)
 
-    def header(row, before):
-        if before is None or before.item[2] != row.item[2]:
-            row.set_header(Gtk.Label(label=C_SECTIONS[row.item[2]], xalign=0, css_classes=["heading"],
-                                     margin_top=12, margin_start=8, margin_bottom=4))
-        else:
-            row.set_header(None)
+    def visible(r):
+        q = search.get_text().lower()
+        kind, _, sect = r.item
+        if q:  # searching opens every section, and hides headings with no match
+            if kind == "head":
+                return any(q in i.haystack for i in rows if i.item[2] == sect)
+            return q in r.haystack
+        return kind == "head" or sect not in collapsed
 
-    lb.set_header_func(header)
-    lb.set_filter_func(lambda r: search.get_text().lower() in r.haystack)
-    search.connect("search-changed", lambda _: (lb.invalidate_filter(), lb.invalidate_headers()))
+    rows = []
+    i = 0
+    while (r := lb.get_row_at_index(i)) is not None:
+        if r.item[0] != "head":
+            rows.append(r)
+        i += 1
+
+    def toggle(_, r):
+        if r.item[0] == "head" and not search.get_text():
+            collapsed.symmetric_difference_update({r.item[1]})
+            paint_heads()
+            lb.invalidate_filter()
+
+    lb.connect("row-activated", toggle)
+    lb.set_filter_func(visible)
+    search.connect("search-changed", lambda _: lb.invalidate_filter())
+    paint_heads()
 
     def refresh_values():
         for (kind, key), lab in value_labels.items():
@@ -892,7 +934,7 @@ def variant_c(app):
             col.append(g)
 
     lb.connect("row-selected", lambda _, r: r and show(r.item[0], r.item[1]))
-    lb.select_row(lb.get_row_at_index(0))
+    lb.select_row(rows[0])
     return paned
 
 
@@ -919,11 +961,13 @@ row.target { padding-left: 24px; }
 
 class App(Adw.Application):
     def __init__(self, variant):
-        super().__init__(application_id="dev.threecol.SettingsPrototype")
+        super().__init__(application_id="dev.threecol.SettingsPrototype",
+                         flags=Gio.ApplicationFlags.NON_UNIQUE)
         self.vi = [v[0] for v in VARIANTS].index(variant)
         self.recording = None
         self.bind_mode = "record"
         self.b_scope_index = 0
+        self.c_collapsed = {"limits", "looping", "binds"}
         self.on_changed = None
 
     def do_activate(self):
