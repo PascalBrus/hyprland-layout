@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 from catalogue import load
-from resolve import CENTRE_EQUAL_WIDTHS, MIN_WIDTH, resolve, warnings
+from model import Model
+from resolve import CENTRE_EQUAL_WIDTHS, MIN_WIDTH, apply_fix, fix_label, resolve, warnings
 
 CAT = load()
 CASES = json.loads((Path(__file__).parents[2] / "tests" / "resolve_cases.json").read_text())["cases"]
@@ -54,3 +55,59 @@ def test_a_workspace_repeating_a_global_problem_adds_only_its_own():
 
 def test_a_workspace_without_overrides_adds_nothing():
     assert warnings(_defaults(left_rows=0), {"4": {}}) == warnings(_defaults(left_rows=0), {})
+
+
+# ── the one-click fix ──
+
+def _model_warnings(m):
+    return warnings(m.values(), m.overrides())
+
+
+def test_a_global_fix_sets_the_resolved_values_and_clears_the_warning():
+    m = Model(CAT, {"left_width": 0.2, "right_width": 0.3})
+    [w] = _model_warnings(m)
+
+    apply_fix(m, w)
+
+    assert (m.value("left_width"), m.value("right_width")) == (0.25, 0.25)
+    assert _model_warnings(m) == []
+    assert fix_label(w) == "Use 0.25 each"
+
+
+def test_a_workspace_fix_sets_its_override_and_leaves_the_globals():
+    m = Model(CAT, {"centre_master": False, "min_width": 0.3, "left_width": 0.3, "right_width": 0.3},
+              {"3": {"left_width": 0.2}})
+    [w] = _model_warnings(m)
+
+    apply_fix(m, w)
+
+    assert m.override("3", "left_width") == 0.3
+    assert m.value("min_width") == 0.3 and m.value("left_width") == 0.3
+    assert _model_warnings(m) == []
+    assert fix_label(w) == "Use 0.3"
+
+
+def test_a_shrink_fix_rounds_down_so_the_warning_clears():
+    # 0.24375 and 0.55625 would round up to 0.2438 + 0.5563, over 0.8 again.
+    m = Model(CAT, {"centre_master": False, "left_width": 0.39, "right_width": 0.89})
+    [w] = _model_warnings(m)
+
+    apply_fix(m, w)
+
+    assert (m.value("left_width"), m.value("right_width")) == (0.2437, 0.5562)
+    assert _model_warnings(m) == []
+    assert fix_label(w) == "Use 0.2437 and 0.5562"
+
+
+@pytest.mark.parametrize("values, label", [
+    ({"left_rows": 0}, "Turn Centred Master off"),
+    ({"min_row_height": 0.3, "left_rows": 5}, "Use 3"),
+])
+def test_every_rule_offers_a_fix_that_clears_it(values, label):
+    m = Model(CAT, values)
+    [w] = _model_warnings(m)
+
+    apply_fix(m, w)
+
+    assert _model_warnings(m) == []
+    assert fix_label(w) == label

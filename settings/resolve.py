@@ -8,6 +8,8 @@ one workspace uses, and the rules between settings it had to apply.
 
     for w in warnings(values, overrides):  # every warning, each in its place
         w.workspace                          # None: shown on the global control
+        fix_label(w)                         # "Use 0.25 each"
+        apply_fix(model, w)                  # sets it; the warning is gone
 
 The rules run in the plugin's order, after layout_opts are merged:
 
@@ -27,6 +29,8 @@ tests/resolve_cases.json is run against both, so they can't drift.
 
 import math
 from dataclasses import dataclass, field
+
+from model import PLACES, text_of
 
 CENTRE_NEEDS_SIDES = "centre_needs_sides"
 CENTRE_EQUAL_WIDTHS = "centre_equal_widths"
@@ -76,6 +80,38 @@ def warnings(values: dict, overrides: dict) -> list[RuleWarning]:
     for ws, opts in overrides.items():
         if opts:
             out += [w for w in resolve(values, opts, ws).warnings if w.workspace or w not in out]
+    return out
+
+
+def apply_fix(model, warning: RuleWarning) -> None:
+    """Sets what threecol would use anyway: on the globals, or as the workspace's overrides."""
+    for name, value in _settable(warning):
+        if warning.workspace is None:
+            model.set(name, value)
+        else:
+            model.set_override(warning.workspace, name, value)
+
+
+def fix_label(warning: RuleWarning) -> str:
+    """The fix's button text: "Use 0.25 each"."""
+    if warning.rule == CENTRE_NEEDS_SIDES:
+        return "Turn Centred Master off"
+    texts = [text_of(value) for _name, value in _settable(warning)]
+    if len(texts) == 2 and texts[0] == texts[1]:
+        return f"Use {texts[0]} each"
+    return "Use " + " and ".join(texts)
+
+
+def _settable(warning: RuleWarning) -> list[tuple[str, object]]:
+    """The fix as the Model keeps it, to PLACES. Shrunk widths are rounded
+    down, so the two still leave min_master_width."""
+    scale = 10**PLACES
+    out = []
+    for name, value in warning.fix:
+        if isinstance(value, float):
+            value = (math.floor(value * scale + EPSILON) / scale if warning.rule == MIN_MASTER_WIDTH
+                     else round(value, PLACES))
+        out.append((name, value))
     return out
 
 
