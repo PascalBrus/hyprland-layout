@@ -159,6 +159,13 @@ def test_what_it_cant_read_goes_to_couldnt_import_with_file_and_line(tmp_path):
     assert {ws: list(opts) for ws, opts in found.overrides.items()} == {"3": ["right_rows"]}
 
 
+def test_a_missing_hyprland_lua_is_listed_without_a_line(tmp_path):
+    found = read(CAT, tmp_path / "hyprland.lua")
+
+    assert [(p.where, p.what) for p in found.couldnt] == [
+        ("hyprland.lua", "couldn't read the file: No such file or directory")]
+
+
 def test_a_file_it_cant_parse_is_listed_and_what_came_before_is_kept(tmp_path):
     entry = files(tmp_path, hyprland="""\
         hl.config({ plugin = { threecol = { step = 0.1 } } })

@@ -295,7 +295,7 @@ class Reader:
             name = path.relative_to(self.root)
         except ValueError:
             name = path
-        return f"{name}:{line}"
+        return f"{name}:{line}" if line else str(name)
 
     def couldnt(self, path, line, what):
         self.found.couldnt.append(Problem(self.where(path, line), what))

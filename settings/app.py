@@ -3,7 +3,7 @@
     python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows]
 
 The thin GTK layer over catalogue, model, controls, per_workspace, search,
-settings_file and config_locate. It isn't unit-tested; it is checked by running it.
+settings_file, lua_import and config_locate. It isn't unit-tested; it is checked by running it.
 """
 
 import argparse
@@ -20,8 +20,9 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parent))
 import catalogue  # noqa: E402
 import hypr  # noqa: E402
+import lua_import  # noqa: E402
 import settings_file  # noqa: E402
-from config_locate import settings_path  # noqa: E402
+from config_locate import config_path, settings_path  # noqa: E402
 from controls import control  # noqa: E402
 from model import Model, text_of  # noqa: E402
 from per_workspace import rows as workspace_rows, scope_note  # noqa: E402
@@ -38,8 +39,9 @@ CSS = """
 
 
 class App(Adw.Application):
-    def __init__(self, path: Path, select: str | None = None):
+    def __init__(self, entry: Path, path: Path, select: str | None = None):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.entry = entry
         self.path = path
         self.first = select
 
@@ -55,28 +57,37 @@ class App(Adw.Application):
         # A second launch lands here in the first copy: bring its window forward.
         window = self.props.active_window
         if window is None:
-            Window(self, self.path, self.first).present()
+            Window(self, self.entry, self.path, self.first).present()
             return
         window.present()
         hypr.focus_window(os.getpid())
 
 
 class Window(Adw.ApplicationWindow):
-    def __init__(self, app: App, path: Path, select: str | None = None):
+    def __init__(self, app: App, entry: Path, path: Path, select: str | None = None):
         super().__init__(application=app, default_width=1150, default_height=760)
+        self.entry = entry
         self.path = path
         self.cat = catalogue.load()
-        saved, saved_overrides, unreadable = {}, {}, None
+        saved, saved_overrides, unreadable, first_start = {}, {}, None, False
         try:
             text = path.read_text()
             saved = settings_file.read(self.cat, text)
             saved_overrides = settings_file.read_overrides(self.cat, text)
         except FileNotFoundError:
-            pass
+            first_start = True
         except (OSError, UnicodeDecodeError) as e:
             unreadable = f"Couldn't read {path.name}, starting from the defaults: {getattr(e, 'strerror', None) or e}"
         self.model = Model(self.cat, saved, saved_overrides)
-        self.layouts = hypr.layouts()
+        # The user's own files are read on every start, for "also set in" and the
+        # rules' layouts; their values are taken only on first start and Re-import.
+        if first_start:
+            self.take_import(set())
+        else:
+            found = lua_import.read(self.cat, entry, skip=path)
+            self.also_set = {name: s.where for name, s in found.settings.items()}
+            self.couldnt, self.rules = [], found.rules
+        self.layouts = hypr.layouts(self.rules)
         self.settings = {s.name: s for s in self.cat.settings}
         entries = {**{s.name: s for s in self.cat.settings}, **{d.readme: d for d in self.cat.dispatchers}}
         self.selected = entries.get(select, self.cat.settings[0])
@@ -95,6 +106,14 @@ class Window(Adw.ApplicationWindow):
         preview = Gtk.Button(label="Settings file", tooltip_text="What Save would write")
         preview.connect("clicked", lambda *_: self.show_file())
         header.pack_start(preview)
+        reimport = Gtk.Button(label="Re-import from my config",
+                              tooltip_text=f"Start again from {entry} and the files it requires")
+        reimport.connect("clicked", lambda *_: self.reimport())
+        header.pack_start(reimport)
+        self.couldnt_button = Gtk.Button(tooltip_text="What import couldn't read, to redo by hand")
+        self.couldnt_button.add_css_class("warning")
+        self.couldnt_button.connect("clicked", lambda *_: self.show_couldnt())
+        header.pack_start(self.couldnt_button)
 
         self.toasts = Adw.ToastOverlay(child=self._body())
         view = Adw.ToolbarView(content=self.toasts)
@@ -104,6 +123,41 @@ class Window(Adw.ApplicationWindow):
         self.show_inspector()
         if unreadable:
             self.toasts.add_toast(Adw.Toast(title=unreadable, timeout=0))
+        if first_start:
+            self.toasts.add_toast(Adw.Toast(title=f"Imported from {entry.name}: nothing is saved yet"))
+
+    # ── import ───────────────────────────────────────────────────────────
+
+    def take_import(self, settings_file_sets):
+        """Start the model again from the user's files (and Hyprland's live values)."""
+        got = lua_import.import_config(self.cat, self.entry, hypr, skip=self.path,
+                                       settings_file_sets=settings_file_sets)
+        self.model.take(got.values, got.overrides)
+        self.also_set, self.couldnt, self.rules = got.also_set, got.couldnt, got.rules
+
+    def reimport(self):
+        try:
+            sets = set(settings_file.read(self.cat, self.path.read_text()))
+        except (OSError, UnicodeDecodeError):
+            sets = set()
+        self.take_import(sets)
+        self.layouts = hypr.layouts(self.rules)
+        self.show_inspector()
+        self.refresh()
+        self.toasts.add_toast(Adw.Toast(title=f"Imported again from {self.entry.name}"))
+
+    def show_couldnt(self):
+        group = Adw.PreferencesGroup(
+            description="Redo these by hand in the app. A value that couldn't be read uses the default.")
+        for problem in self.couldnt:
+            group.add(Adw.ActionRow(title=problem.what, subtitle=problem.where, use_markup=False,
+                                    subtitle_selectable=True))
+        page = Adw.PreferencesPage()
+        page.add(group)
+        header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Couldn't import", subtitle=str(self.entry)))
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(header)
+        Adw.Dialog(child=view, content_width=720, content_height=480).present(self)
 
     # ── the list ─────────────────────────────────────────────────────────
 
@@ -176,6 +230,8 @@ class Window(Adw.ApplicationWindow):
     def refresh(self):
         changed = self.model.changed()
         self.title.set_subtitle("Unsaved changes" if changed else "Saved")
+        self.couldnt_button.set_label(f"Couldn't import ({len(self.couldnt)})")
+        self.couldnt_button.set_visible(bool(self.couldnt))
         self.save_action.set_enabled(bool(changed))
         for entry in self.cat.settings:
             _row, value, dot = self.rows[_key(entry)]
@@ -222,6 +278,9 @@ class Window(Adw.ApplicationWindow):
             scope = "per workspace" if entry.per_workspace else "global only"
             line = f"{entry.name} · default {text_of(entry.default)} · {scope}"
             box.append(Gtk.Label(label=line, xalign=0, selectable=True, css_classes=["dim-label", "monospace"]))
+            if entry.name in self.also_set:
+                box.append(Gtk.Label(label=f"Also set in {self.also_set[entry.name]}, overridden by Save", xalign=0,
+                                     wrap=True, selectable=True, css_classes=["dim-label"]))
             box.append(self._setting_group(entry))
             if entry.per_workspace:
                 box.append(self._workspace_group(entry))
@@ -373,14 +432,14 @@ class Window(Adw.ApplicationWindow):
     def show_file(self):
         text = Gtk.TextView(editable=False, monospace=True, cursor_visible=False, top_margin=12,
                             bottom_margin=12, left_margin=12, right_margin=12)
-        text.get_buffer().set_text(settings_file.write(self.cat, self.model.values(), self.model.overrides()))
+        text.get_buffer().set_text(self.lua())
         header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Settings file", subtitle=str(self.path)))
         view = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=text, vexpand=True))
         view.add_top_bar(header)
         Adw.Dialog(child=view, content_width=720, content_height=560).present(self)
 
     def save(self):
-        lua = settings_file.write(self.cat, self.model.values(), self.model.overrides())
+        lua = self.lua()
         try:
             old = self.path.read_text()
         except (OSError, UnicodeDecodeError):
@@ -395,10 +454,13 @@ class Window(Adw.ApplicationWindow):
             self.toasts.add_toast(Adw.Toast(title=f"Couldn't save: {e.strerror}", timeout=0))
             return
         self.model.mark_saved()
-        self.layouts = hypr.layouts()
+        self.layouts = hypr.layouts(self.rules)
         self.show_inspector()
         self.refresh()
         self.toasts.add_toast(Adw.Toast(title="Saved"))
+
+    def lua(self):
+        return settings_file.write(self.cat, self.model.values(), self.model.overrides(), always=set(self.also_set))
 
     def restore(self, old):
         """Put back the file a failed Save truncated, as far as that works."""
@@ -419,12 +481,14 @@ def _key(entry):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="threecol-settings", description="Settings for the threecol layout")
-    parser.add_argument("--config", metavar="PATH", help="the hyprland.lua whose folder holds the Settings file")
+    parser.add_argument("--config", metavar="PATH",
+                        help="the hyprland.lua to import from, whose folder holds the Settings file")
     parser.add_argument("--select", metavar="NAME", help="open on this setting, such as left_rows")
     args = parser.parse_args(argv)
     GLib.set_prgname("threecol-settings")
     GLib.set_application_name(TITLE)
-    return App(settings_path(args.config, os.environ), args.select).run([sys.argv[0]])
+    return App(config_path(args.config, os.environ), settings_path(args.config, os.environ),
+               args.select).run([sys.argv[0]])
 
 
 if __name__ == "__main__":
