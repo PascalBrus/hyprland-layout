@@ -3,7 +3,7 @@
     python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows]
 
 The thin GTK layer over catalogue, model, controls, per_workspace, search,
-settings_file and config_locate. It isn't unit-tested; it is checked by running it.
+settings_file, resolve and config_locate. It isn't unit-tested; it is checked by running it.
 """
 
 import argparse
@@ -20,6 +20,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parent))
 import catalogue  # noqa: E402
 import hypr  # noqa: E402
+import resolve  # noqa: E402
 import settings_file  # noqa: E402
 from config_locate import settings_path  # noqa: E402
 from controls import control  # noqa: E402
@@ -35,6 +36,8 @@ DOT = "●"
 
 CSS = """
 .dirty-dot { color: @accent_color; font-size: 0.7em; }
+.warning-badge { color: @warning_color; }
+.rule-warning { padding: 8px 12px; }
 .gif-placeholder { min-height: 180px; }
 """
 
@@ -107,6 +110,9 @@ class Window(Adw.ApplicationWindow):
         save = Gtk.Button(label="Save", action_name="win.save", tooltip_text="Save (Ctrl+S)")
         save.add_css_class("suggested-action")
         header.pack_end(save)
+        # Beside Save, which a warning never disables.
+        self.warning_count = Gtk.Label(css_classes=["warning"], visible=False)
+        header.pack_end(self.warning_count)
         preview = Gtk.Button(label="Settings file", tooltip_text="What Save would write")
         preview.connect("clicked", lambda *_: self.show_file())
         header.pack_start(preview)
@@ -132,6 +138,7 @@ class Window(Adw.ApplicationWindow):
         sections.add_css_class("boxed-list")
         self.sections = {}  # group -> (expander, count label, dot label)
         self.rows = {}  # entry key -> (row, value label, dot label)
+        self.badges = {}  # setting name -> its warning badge
         for group in self.cat.groups:
             expander = Adw.ExpanderRow(title=group, expanded=True, use_markup=False)
             count = Gtk.Label(css_classes=["dim-label"])
@@ -147,6 +154,12 @@ class Window(Adw.ApplicationWindow):
             dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], tooltip_text="Unsaved change")
             row.add_suffix(value)
             row.add_suffix(dot)
+            if isinstance(entry, catalogue.Setting):
+                badge = Gtk.Image(icon_name="dialog-warning-symbolic", css_classes=["warning-badge"], visible=False,
+                                  tooltip_text="Involved in a warning")
+                badge.update_property([Gtk.AccessibleProperty.LABEL], ["Warning"])
+                row.add_prefix(badge)
+                self.badges[entry.name] = badge
             row.connect("activated", lambda _row, e=entry: self.select(e))
             self.sections[entry.group][0].add_row(row)
             self.rows[_key(entry)] = (row, value, dot)
@@ -202,6 +215,7 @@ class Window(Adw.ApplicationWindow):
             value.set_label(self.model.keys_text(entry))
             value.set_tooltip_text(self.model.keys_text(entry))
             dot.set_visible(any(t.lua in targets for t in entry.targets))
+        self.refresh_warnings()
         groups = self.model.changed_groups()
         for group, (expander, count, dot) in self.sections.items():
             collapsed = not expander.get_expanded()
@@ -218,6 +232,64 @@ class Window(Adw.ApplicationWindow):
                         text.set_label(r.text)
                         dot.set_visible(r.dirty)
 
+    def refresh_warnings(self):
+        """Recomputed on every change: the badges, the count by Save, the inspector's warnings."""
+        found = resolve.warnings(self.model.values(), self.model.overrides())
+        involved = {name for w in found for name in w.settings}
+        for name, badge in self.badges.items():
+            badge.set_visible(name in involved)
+        self.warning_count.set_label(f"{len(found)} warning{'' if len(found) == 1 else 's'}")
+        self.warning_count.set_visible(bool(found))
+        setting = self.selected
+        if not isinstance(setting, catalogue.Setting) or getattr(self, "global_warnings", None) is None:
+            return
+        # A workspace's own warnings go on its row. A global-only setting has
+        # no rows, so it shows them under its control.
+        self._fill_warnings(self.global_warnings, setting, [
+            w for w in found if setting.name in w.settings and (w.workspace is None or not setting.per_workspace)])
+        for ws, (row, box) in self.workspace_warnings.items():
+            mine = [w for w in found if w.workspace == ws and setting.name in w.settings]
+            self._fill_warnings(box, setting, mine)
+            row.set_visible(bool(mine))
+
+    def _fill_warnings(self, box, setting, found):
+        if getattr(box, "shown", None) == found:
+            return  # unchanged: keep the widgets
+        box.shown = found
+        while child := box.get_first_child():
+            box.remove(child)
+        for w in found:
+            box.append(self._warning(setting, w))
+        box.set_visible(bool(found))
+
+    def _warning(self, setting, w):
+        """An inline warning: what is wrong, links to the other settings, and the fix."""
+        labels = {s.name: s.label for s in self.cat.settings}
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["rule-warning"])
+        top = Gtk.Box(spacing=8)
+        top.append(Gtk.Image(icon_name="dialog-warning-symbolic", css_classes=["warning-badge"],
+                             valign=Gtk.Align.START))
+        top.append(Gtk.Label(label=resolve.describe(w, labels), xalign=0, wrap=True, hexpand=True))
+        card.append(top)
+        actions = Gtk.Box(spacing=6)
+        for other in w.settings:
+            if other == setting.name:
+                continue
+            link = Gtk.Button(label=labels[other], css_classes=["flat"], tooltip_text=f"Go to {labels[other]}")
+            link.connect("clicked", lambda *_, name=other: self.select(self.settings[name]))
+            actions.append(link)
+        fix = Gtk.Button(label=resolve.fix_label(w), halign=Gtk.Align.END, hexpand=True,
+                         tooltip_text="Set what threecol would use anyway")
+        fix.connect("clicked", lambda *_: self.fix(w))
+        actions.append(fix)
+        card.append(actions)
+        return card
+
+    def fix(self, warning):
+        resolve.apply_fix(self.model, warning)
+        self.show_inspector()
+        self.refresh()
+
     def _group(self, key):
         kind, name = key
         if kind == "setting":
@@ -231,6 +303,8 @@ class Window(Adw.ApplicationWindow):
         if self.recording:
             self.stop_recording()  # its button is about to go
         self.workspace_widgets = {}
+        self.global_warnings = None
+        self.workspace_warnings = {}  # workspace -> (its warning row, the box in it)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=18, margin_end=18,
                       margin_top=18, margin_bottom=18)
         box.append(gif_view(entry.gif, entry.label))
@@ -241,6 +315,9 @@ class Window(Adw.ApplicationWindow):
             line = f"{entry.name} · default {text_of(entry.default)} · {scope}"
             box.append(Gtk.Label(label=line, xalign=0, selectable=True, css_classes=["dim-label", "monospace"]))
             box.append(self._setting_group(entry))
+            self.global_warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                           css_classes=["card"], visible=False)
+            box.append(self.global_warnings)
             if entry.per_workspace:
                 box.append(self._workspace_group(entry))
             else:
@@ -254,6 +331,7 @@ class Window(Adw.ApplicationWindow):
                 box.append(self._switches_group(switches))
             box.append(self._keys_group(entry))
         self.inspector.set_child(box)
+        self.refresh_warnings()
 
     def _dispatchers_group(self, dispatchers):
         """A switch's dispatchers, each a link to its inspector."""
@@ -540,6 +618,10 @@ class Window(Adw.ApplicationWindow):
                 row.add_suffix(own)
             row.add_suffix(dot)
             group.add(row)
+            warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+            warning_row = Gtk.ListBoxRow(child=warnings, activatable=False, selectable=False, visible=False)
+            group.add(warning_row)
+            self.workspace_warnings[r.workspace] = (warning_row, warnings)
         # The text is kept exactly as typed: it is the rule's workspace string.
         add = Adw.EntryRow(title="Add a workspace")
         add.set_tooltip_text("A workspace as a rule names it: 3, name:web, special:scratch")
