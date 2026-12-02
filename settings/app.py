@@ -1,9 +1,9 @@
 """threecol-settings: the Settings app's window (GTK 4 and libadwaita).
 
-    python3 settings/app.py [--config PATH/hyprland.lua]
+    python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows]
 
-The thin GTK layer over catalogue, model, controls, search, settings_file
-and config_locate. It isn't unit-tested; it is checked by running it.
+The thin GTK layer over catalogue, model, controls, per_workspace, search,
+settings_file and config_locate. It isn't unit-tested; it is checked by running it.
 """
 
 import argparse
@@ -25,6 +25,7 @@ from config_locate import settings_path  # noqa: E402
 from controls import control  # noqa: E402
 from gif_view import gif_view  # noqa: E402
 from model import Model, text_of  # noqa: E402
+from per_workspace import rows as workspace_rows, scope_note  # noqa: E402
 from search import hits  # noqa: E402
 
 APP_ID = "io.github.PascalBrus.ThreecolSettings"
@@ -38,9 +39,10 @@ CSS = """
 
 
 class App(Adw.Application):
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, select: str | None = None):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.path = path
+        self.first = select
 
     def do_startup(self):
         Adw.Application.do_startup(self)
@@ -54,27 +56,31 @@ class App(Adw.Application):
         # A second launch lands here in the first copy: bring its window forward.
         window = self.props.active_window
         if window is None:
-            Window(self, self.path).present()
+            Window(self, self.path, self.first).present()
             return
         window.present()
         hypr.focus_window(os.getpid())
 
 
 class Window(Adw.ApplicationWindow):
-    def __init__(self, app: App, path: Path):
+    def __init__(self, app: App, path: Path, select: str | None = None):
         super().__init__(application=app, default_width=1150, default_height=760)
         self.path = path
         self.cat = catalogue.load()
-        saved, unreadable = {}, None
+        saved, saved_overrides, unreadable = {}, {}, None
         try:
-            saved = settings_file.read(self.cat, path.read_text())
+            text = path.read_text()
+            saved = settings_file.read(self.cat, text)
+            saved_overrides = settings_file.read_overrides(self.cat, text)
         except FileNotFoundError:
             pass
         except (OSError, UnicodeDecodeError) as e:
             unreadable = f"Couldn't read {path.name}, starting from the defaults: {getattr(e, 'strerror', None) or e}"
-        self.model = Model(self.cat, saved)
+        self.model = Model(self.cat, saved, saved_overrides)
+        self.layouts = hypr.layouts()
         self.settings = {s.name: s for s in self.cat.settings}
-        self.selected = self.cat.settings[0]
+        entries = {**{s.name: s for s in self.cat.settings}, **{d.readme: d for d in self.cat.dispatchers}}
+        self.selected = entries.get(select, self.cat.settings[0])
         self.expanded = {group: True for group in self.cat.groups}  # for the session
         self.searching = False
 
@@ -188,7 +194,13 @@ class Window(Adw.ApplicationWindow):
             count.set_visible(collapsed)
             dot.set_visible(collapsed and group in groups)
         if hasattr(self, "reset_button") and isinstance(self.selected, catalogue.Setting):
-            self.reset_button.set_visible(self.selected.name in changed)
+            self.reset_button.set_visible(self.selected.name in self.model.changed_globals())
+            if self.selected.per_workspace and hasattr(self, "workspace_widgets"):
+                for r in workspace_rows(self.model, self.selected, self.layouts):
+                    if r.workspace in self.workspace_widgets:
+                        text, dot = self.workspace_widgets[r.workspace]
+                        text.set_label(r.text)
+                        dot.set_visible(r.dirty)
 
     def _group(self, key):
         kind, name = key
@@ -200,6 +212,7 @@ class Window(Adw.ApplicationWindow):
 
     def show_inspector(self):
         entry = self.selected
+        self.workspace_widgets = {}
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=18, margin_end=18,
                       margin_top=18, margin_bottom=18)
         box.append(gif_view(entry.gif, entry.label))
@@ -210,6 +223,10 @@ class Window(Adw.ApplicationWindow):
             line = f"{entry.name} · default {text_of(entry.default)} · {scope}"
             box.append(Gtk.Label(label=line, xalign=0, selectable=True, css_classes=["dim-label", "monospace"]))
             box.append(self._setting_group(entry))
+            if entry.per_workspace:
+                box.append(self._workspace_group(entry))
+            else:
+                box.append(Gtk.Label(label=scope_note(entry), xalign=0, wrap=True, css_classes=["dim-label"]))
         else:
             box.append(Gtk.Label(label=entry.readme, xalign=0, selectable=True,
                                  css_classes=["dim-label", "monospace"]))
@@ -230,24 +247,64 @@ class Window(Adw.ApplicationWindow):
         self.reset_button.connect("clicked", lambda *_: self.revert(setting.name))
         self.reset_button.update_property([Gtk.AccessibleProperty.LABEL], ["Back to the saved value"])
         row.add_suffix(self.reset_button)
-        for widget in self._control(setting):
+        for widget in self._control(setting, self.model.value(setting.name),
+                                    lambda v, name=setting.name: self.change(name, v)):
             row.add_suffix(widget)
         group.add(row)
         self.refresh()
         return group
 
-    def _control(self, setting):
+    def _workspace_group(self, setting):
+        """The Per workspace list: a row per workspace, then Add a workspace."""
+        group = Adw.PreferencesGroup(title="Per workspace")
+        self.workspace_widgets = {}  # workspace -> (value label, dirty dot), kept current by refresh()
+        for r in workspace_rows(self.model, setting, self.layouts):
+            title = f"Workspace {r.workspace}" if r.workspace.isdigit() else r.workspace
+            row = Adw.ActionRow(title=title, subtitle=r.note or "", use_markup=False)
+            text = Gtk.Label(label=r.text, css_classes=["dim-label"])
+            dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], visible=r.dirty, tooltip_text="Unsaved change")
+            self.workspace_widgets[r.workspace] = (text, dot)
+            if r.overridden:
+                # ↺ goes back to global; the control edits the workspace's own value.
+                back = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER,
+                                  tooltip_text="Back to global", css_classes=["flat"])
+                back.update_property([Gtk.AccessibleProperty.LABEL], ["Back to global"])
+                back.connect("clicked", lambda *_, ws=r.workspace: self.clear_override(ws, setting.name))
+                row.add_suffix(back)
+                for widget in self._control(setting, self.model.override(r.workspace, setting.name),
+                                            lambda v, ws=r.workspace: self.change_override(ws, setting.name, v)):
+                    row.add_suffix(widget)
+            else:
+                # Following global: no control, so it can't go stale when the global value moves.
+                row.add_suffix(text)
+                own = Gtk.Button(label="Set its own", valign=Gtk.Align.CENTER, css_classes=["flat"],
+                                 tooltip_text="Give this workspace its own value, starting from the global one")
+                own.connect("clicked", lambda *_, ws=r.workspace: self.own_value(ws, setting.name))
+                row.add_suffix(own)
+            row.add_suffix(dot)
+            group.add(row)
+        # The text is kept exactly as typed: it is the rule's workspace string.
+        add = Adw.EntryRow(title="Add a workspace")
+        add.set_tooltip_text("A workspace as a rule names it: 3, name:web, special:scratch")
+        button = Gtk.Button(label="Add", valign=Gtk.Align.CENTER, sensitive=False, css_classes=["flat"])
+        add.connect("changed", lambda row: button.set_sensitive(bool(row.get_text().strip())))
+        add.connect("entry-activated", lambda row: self.add_workspace(row.get_text()))
+        button.connect("clicked", lambda *_: self.add_workspace(add.get_text()))
+        add.add_suffix(button)
+        group.add(add)
+        return group
+
+    def _control(self, setting, value, on_change):
         c = control(setting)
-        name, value = setting.name, self.model.value(setting.name)
         if c.widget == "switch":
             switch = Gtk.Switch(active=value, valign=Gtk.Align.CENTER)
-            switch.connect("notify::active", lambda w, _p: self.change(name, w.get_active()))
+            switch.connect("notify::active", lambda w, _p: on_change(w.get_active()))
             return [switch]
         if c.widget == "side":
             left = Gtk.ToggleButton(label="Left", active=value == "left")
             right = Gtk.ToggleButton(label="Right", active=value == "right", group=left)
-            left.connect("toggled", lambda w: w.get_active() and self.change(name, "left"))
-            right.connect("toggled", lambda w: w.get_active() and self.change(name, "right"))
+            left.connect("toggled", lambda w: w.get_active() and on_change("left"))
+            right.connect("toggled", lambda w: w.get_active() and on_change("right"))
             linked = Gtk.Box(css_classes=["linked"], valign=Gtk.Align.CENTER)
             linked.append(left)
             linked.append(right)
@@ -259,7 +316,7 @@ class Window(Adw.ApplicationWindow):
         spin = Gtk.SpinButton(adjustment=adjustment, digits=c.digits, numeric=True, valign=Gtk.Align.CENTER,
                               update_policy=Gtk.SpinButtonUpdatePolicy.IF_VALID)
         if c.widget == "rows" and not c.unlimited:
-            adjustment.connect("value-changed", lambda a: self.change(name, int(a.get_value())))
+            adjustment.connect("value-changed", lambda a: on_change(int(a.get_value())))
             return [spin]
         if c.widget == "rows":
             unlimited = Gtk.ToggleButton(label="Unlimited", active=value == "unlimited", valign=Gtk.Align.CENTER)
@@ -267,12 +324,12 @@ class Window(Adw.ApplicationWindow):
 
             def rows_changed(*_):
                 spin.set_sensitive(not unlimited.get_active())
-                self.change(name, "unlimited" if unlimited.get_active() else int(spin.get_value()))
+                on_change("unlimited" if unlimited.get_active() else int(spin.get_value()))
 
             unlimited.connect("toggled", rows_changed)
             adjustment.connect("value-changed", rows_changed)
             return [spin, unlimited]
-        adjustment.connect("value-changed", lambda a: self.change(name, a.get_value()))
+        adjustment.connect("value-changed", lambda a: on_change(a.get_value()))
         if c.widget == "slider":
             scale = Gtk.Scale(adjustment=adjustment, digits=c.digits, draw_value=False, width_request=220,
                               valign=Gtk.Align.CENTER)
@@ -281,6 +338,29 @@ class Window(Adw.ApplicationWindow):
 
     def change(self, name, value):
         self.model.set(name, value)
+        self.refresh()
+
+    def change_override(self, workspace, name, value):
+        self.model.set_override(workspace, name, value)
+        self.refresh()
+
+    def own_value(self, workspace, name):
+        self.model.set_override(workspace, name, self.model.value(name))
+        self.show_inspector()
+        self.refresh()
+
+    def clear_override(self, workspace, name):
+        self.model.clear_override(workspace, name)
+        self.show_inspector()
+        self.refresh()
+
+    def add_workspace(self, workspace):
+        try:
+            self.model.add_workspace(workspace)
+        except ValueError as e:
+            self.toasts.add_toast(Adw.Toast(title=str(e).capitalize()))
+            return
+        self.show_inspector()
         self.refresh()
 
     def revert(self, name):
@@ -293,14 +373,14 @@ class Window(Adw.ApplicationWindow):
     def show_file(self):
         text = Gtk.TextView(editable=False, monospace=True, cursor_visible=False, top_margin=12,
                             bottom_margin=12, left_margin=12, right_margin=12)
-        text.get_buffer().set_text(settings_file.write(self.cat, self.model.values()))
+        text.get_buffer().set_text(settings_file.write(self.cat, self.model.values(), self.model.overrides()))
         header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Settings file", subtitle=str(self.path)))
         view = Adw.ToolbarView(content=Gtk.ScrolledWindow(child=text, vexpand=True))
         view.add_top_bar(header)
         Adw.Dialog(child=view, content_width=720, content_height=560).present(self)
 
     def save(self):
-        lua = settings_file.write(self.cat, self.model.values())
+        lua = settings_file.write(self.cat, self.model.values(), self.model.overrides())
         try:
             old = self.path.read_text()
         except (OSError, UnicodeDecodeError):
@@ -315,6 +395,8 @@ class Window(Adw.ApplicationWindow):
             self.toasts.add_toast(Adw.Toast(title=f"Couldn't save: {e.strerror}", timeout=0))
             return
         self.model.mark_saved()
+        self.layouts = hypr.layouts()
+        self.show_inspector()
         self.refresh()
         self.toasts.add_toast(Adw.Toast(title="Saved"))
 
@@ -338,10 +420,11 @@ def _key(entry):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="threecol-settings", description="Settings for the threecol layout")
     parser.add_argument("--config", metavar="PATH", help="the hyprland.lua whose folder holds the Settings file")
+    parser.add_argument("--select", metavar="NAME", help="open on this setting, such as left_rows")
     args = parser.parse_args(argv)
     GLib.set_prgname("threecol-settings")
     GLib.set_application_name(TITLE)
-    return App(settings_path(args.config, os.environ)).run([sys.argv[0]])
+    return App(settings_path(args.config, os.environ), args.select).run([sys.argv[0]])
 
 
 if __name__ == "__main__":
