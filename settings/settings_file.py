@@ -1,6 +1,6 @@
 """The Settings file: the Lua the Settings app writes and reads back.
 
-    lua = write(cat, values, overrides, binds)  # values: setting name -> value
+    lua = write(cat, values, overrides, binds, keep_bound)  # values: setting name -> value
     values = read(cat, lua)              # the settings the file sets
     overrides = read_overrides(cat, lua) # workspace -> {setting name -> value}
     binds = read_binds(cat, lua)         # Bind target Lua -> [Bind]
@@ -14,7 +14,8 @@ workspace with no overrides is left out. Then the binds: each combo as
 hl.unbind(key) and then hl.bind(key, <target Lua>, opts), so it replaces any
 earlier bind on that key, in Catalogue order and outside the guard: they are
 Hyprland's own dispatchers and hl.dsp.layout messages, which load without
-threecol. read(), read_overrides() and read_binds() understand the file
+threecol. A key a bind outside the app uses (keep_bound) is never unbound,
+so both run (#100); a key on two targets is unbound once, before the first. read(), read_overrides() and read_binds() understand the file
 write() makes; a line they don't own is ignored.
 """
 
@@ -28,18 +29,23 @@ HEADER = "-- Written by threecol-settings; edits here are overwritten on Save."
 _INDENT = "    "
 
 
-def write(cat: Catalogue, values: dict, overrides: dict | None = None, binds: dict | None = None) -> str:
-    return _write_config(cat, values, overrides) + _write_binds(cat, binds or {})
+def write(cat: Catalogue, values: dict, overrides: dict | None = None, binds: dict | None = None,
+          keep_bound=()) -> str:
+    """keep_bound: the combos a bind outside the app uses (clashes.outside); their unbind is skipped."""
+    return _write_config(cat, values, overrides) + _write_binds(cat, binds or {}, set(keep_bound))
 
 
-def _write_binds(cat: Catalogue, binds: dict) -> str:
+def _write_binds(cat: Catalogue, binds: dict, keep_bound: set) -> str:
     lines = []
+    unbound = set()  # a combo on two targets is unbound once, before its first bind
     for d in cat.dispatchers:
         for target in d.targets:
             for b in binds.get(target.lua, ()):
                 key = _lua(b.combo)
                 opts = _options(b.options)
-                lines.append(f"hl.unbind({key})")
+                if b.combo not in keep_bound | unbound:
+                    lines.append(f"hl.unbind({key})")
+                    unbound.add(b.combo)
                 lines.append(f"hl.bind({key}, {target.lua}{', ' + opts if opts else ''})")
     return "".join("\n" + line for line in lines) + ("\n" if lines else "")
 
