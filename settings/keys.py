@@ -3,6 +3,7 @@ Settings file writes.
 
     parse("shift + super + h")              # "SUPER + SHIFT + H"
     parse("SUPER + mouse:272", mouse=True)  # a drag / resize combo
+    Bind("SUPER + H", {"repeating": True})  # a combo with its bind options
 
 parse raises ComboError, whose message the app shows, for a combo hl.bind
 would refuse or misread. hl.unbind matches its key string case-sensitively
@@ -14,6 +15,7 @@ modifier by one name in one order, then the key by its xkb keysym name
 import ctypes
 import ctypes.util
 import re
+from dataclasses import dataclass, field
 
 # Hyprland's modifier names (HL/src/keybinds/Resolver.cpp), each with the
 # one name written for it, in the order written.
@@ -36,6 +38,24 @@ WHEEL = ("mouse_up", "mouse_down", "mouse_left", "mouse_right")
 
 class ComboError(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class Bind:
+    """One combo of a Bind target, with its bind options.
+
+    options: the switches (SWITCHES) that are on, a "description", and any
+    other option kept as it was read (long_press, transparent, …).
+    """
+    combo: str  # in the one spelling parse gives
+    options: dict = field(default_factory=dict)
+
+
+# The bind options the app gives a switch, in the order they are written;
+# mouse is fixed by the target and shown, never switched.
+SWITCHES = ("repeating", "locked", "release", "non_consuming")
+FIXED = ("mouse",)
+DESCRIPTION = "description"
 
 
 def parse(text: str, mouse: bool = False) -> str:

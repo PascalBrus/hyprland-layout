@@ -4,7 +4,8 @@ import subprocess
 import pytest
 
 from catalogue import load
-from settings_file import read, write
+from keys import Bind
+from settings_file import read, read_binds, write
 
 CAT = load()
 
@@ -69,3 +70,93 @@ def test_read_ignores_lines_it_doesnt_own():
     lua = write(CAT, {"step": 0.07}).replace("step = 0.07,", "step = 0.07,\n                bogus = 3,\n                -- a comment")
 
     assert read(CAT, lua) == {"step": 0.07}
+
+
+FOCUS_LEFT = 'hl.dsp.focus({ direction = "left" })'
+FOCUS_RIGHT = 'hl.dsp.focus({ direction = "right" })'
+RESET = 'hl.dsp.layout("reset")'
+WIDER = 'hl.dsp.layout("resize wider")'
+DRAG = "hl.dsp.window.drag()"
+
+NO_SETTINGS = HEADER + """
+if hl.plugin.threecol ~= nil then
+    hl.config({
+        plugin = {
+            threecol = {
+            },
+        },
+    })
+end
+"""
+
+
+def test_binds_come_after_hl_config_each_unbound_first_in_catalogue_order():
+    lua = write(CAT, {}, {
+        RESET: [Bind("SUPER + R")],
+        FOCUS_RIGHT: [Bind("SUPER + L")],
+        FOCUS_LEFT: [Bind("SUPER + H"), Bind("SUPER + Left")],
+    })
+
+    assert lua == NO_SETTINGS + """
+hl.unbind("SUPER + H")
+hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))
+hl.unbind("SUPER + Left")
+hl.bind("SUPER + Left", hl.dsp.focus({ direction = "left" }))
+hl.unbind("SUPER + L")
+hl.bind("SUPER + L", hl.dsp.focus({ direction = "right" }))
+hl.unbind("SUPER + R")
+hl.bind("SUPER + R", hl.dsp.layout("reset"))
+"""
+
+
+def test_bind_options_mouse_targets_and_kept_options():
+    lua = write(CAT, {}, {
+        WIDER: [Bind("SUPER + ALT + L", {"repeating": True}),
+                Bind("SUPER + ALT + Right", {"repeating": False, "locked": True, "release": True,
+                                             "non_consuming": True, "description": 'Say "wider"\\now'})],
+        DRAG: [Bind("SUPER + mouse:272", {"mouse": True})],
+        RESET: [Bind("SUPER + R", {"transparent": True, "long_press": False, "description": ""})],
+    })
+
+    assert lua == NO_SETTINGS + """
+hl.unbind("SUPER + mouse:272")
+hl.bind("SUPER + mouse:272", hl.dsp.window.drag(), { mouse = true })
+hl.unbind("SUPER + ALT + L")
+hl.bind("SUPER + ALT + L", hl.dsp.layout("resize wider"), { repeating = true })
+hl.unbind("SUPER + ALT + Right")
+hl.bind("SUPER + ALT + Right", hl.dsp.layout("resize wider"), { locked = true, release = true, non_consuming = true, description = "Say \\"wider\\"\\\\now" })
+hl.unbind("SUPER + R")
+hl.bind("SUPER + R", hl.dsp.layout("reset"), { long_press = false, transparent = true })
+"""
+
+
+# A combo for every Bind target, two with every option.
+EVERY_TARGET_BOUND = {
+    t.lua: [Bind(f"SUPER + code:{100 + i}", dict(t.options))]
+    for i, t in enumerate(t for d in CAT.dispatchers for t in d.targets)
+}
+EVERY_TARGET_BOUND[FOCUS_LEFT] = [
+    Bind("SUPER + H"),
+    Bind("SUPER + CTRL + H", {"repeating": True, "locked": True, "release": True, "non_consuming": True,
+                              "description": 'a "quoted", {braced} = text\\'}),
+]
+EVERY_TARGET_BOUND[WIDER] = [Bind("SUPER + ALT + L", {"repeating": True, "transparent": True, "long_press": False})]
+
+
+def test_binds_and_their_options_read_back():
+    lua = write(CAT, EVERY_SETTING_CHANGED, EVERY_TARGET_BOUND)
+
+    assert read_binds(CAT, lua) == EVERY_TARGET_BOUND
+    assert read(CAT, lua) == EVERY_SETTING_CHANGED
+
+
+def test_no_binds_read_back_as_none():
+    assert read_binds(CAT, write(CAT, {"step": 0.07})) == {}
+
+
+@pytest.mark.skipif(shutil.which("luac") is None, reason="needs luac")
+def test_the_file_with_binds_is_valid_lua(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    path.write_text(write(CAT, EVERY_SETTING_CHANGED, EVERY_TARGET_BOUND))
+
+    subprocess.run(["luac", "-p", str(path)], check=True)
