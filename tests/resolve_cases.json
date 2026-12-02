@@ -2,11 +2,207 @@
   "about": "Shared cases for resolveSettings (src/core/Settings.cpp) and its Python port (settings/resolve.py). Each case: the global values (the rest are the defaults), workspace 3's layout_opts, the values workspace 3 resolves to, and its warnings in order: the rule broken, and whether the workspace's own layout_opts caused it. Run by tests/core/ResolveCasesTest.cpp under ctest and by settings/tests/test_resolve.py under pytest.",
   "cases": [
     {
+      "name": "the defaults break no rule",
+      "global": {},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 1, "right_rows": "unlimited", "centre_master": true},
+      "warnings": []
+    },
+
+    {
+      "name": "centre_master is off without a left zone",
+      "global": {"left_rows": 0},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 0, "right_rows": "unlimited", "centre_master": false},
+      "warnings": [{"rule": "centre_needs_sides", "workspace": false}]
+    },
+    {
+      "name": "centre_master warns once without either zone",
+      "global": {"left_rows": 0, "right_rows": 0},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 0, "right_rows": 0, "centre_master": false},
+      "warnings": [{"rule": "centre_needs_sides", "workspace": false}]
+    },
+    {
+      "name": "a workspace's missing zone turns its centre_master off",
+      "global": {},
+      "layout_opts": {"left_rows": 0},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 0, "right_rows": "unlimited", "centre_master": false},
+      "warnings": [{"rule": "centre_needs_sides", "workspace": true}]
+    },
+    {
+      "name": "a workspace that turns centre_master on without a global zone causes it",
+      "global": {"centre_master": false, "right_rows": 0},
+      "layout_opts": {"centre_master": true},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 1, "right_rows": 0, "centre_master": false},
+      "warnings": [{"rule": "centre_needs_sides", "workspace": true}]
+    },
+    {
+      "name": "a global missing zone stays global beside an unrelated override",
+      "global": {"left_rows": 0},
+      "layout_opts": {"right_rows": 2},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 0, "right_rows": 2, "centre_master": false},
+      "warnings": [{"rule": "centre_needs_sides", "workspace": false}]
+    },
+
+    {
       "name": "centre_master averages unequal widths",
       "global": {"left_width": 0.2, "right_width": 0.3},
       "layout_opts": {},
       "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 1, "right_rows": "unlimited", "centre_master": true},
       "warnings": [{"rule": "centre_equal_widths", "workspace": false}]
+    },
+    {
+      "name": "a workspace's own width breaks equal widths",
+      "global": {},
+      "layout_opts": {"left_width": 0.3},
+      "resolved": {"left_width": 0.275, "right_width": 0.275, "left_rows": 1, "right_rows": "unlimited", "centre_master": true},
+      "warnings": [{"rule": "centre_equal_widths", "workspace": true}]
+    },
+    {
+      "name": "a workspace that turns centre_master on over unequal global widths causes it",
+      "global": {"centre_master": false, "left_width": 0.2, "right_width": 0.3},
+      "layout_opts": {"centre_master": true},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 1, "right_rows": "unlimited", "centre_master": true},
+      "warnings": [{"rule": "centre_equal_widths", "workspace": true}]
+    },
+    {
+      "name": "widths needn't be equal once a missing zone turned centre_master off",
+      "global": {"left_rows": 0, "left_width": 0.2, "right_width": 0.3},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.2, "right_width": 0.3, "left_rows": 0, "right_rows": "unlimited", "centre_master": false},
+      "warnings": [{"rule": "centre_needs_sides", "workspace": false}]
+    },
+    {
+      "name": "a workspace's equal widths mend the global unequal ones",
+      "global": {"left_width": 0.2, "right_width": 0.3},
+      "layout_opts": {"right_width": 0.2},
+      "resolved": {"left_width": 0.2, "right_width": 0.2, "left_rows": 1, "right_rows": "unlimited", "centre_master": true},
+      "warnings": []
+    },
+    {
+      "name": "a workspace that turns centre_master off allows unequal widths",
+      "global": {"left_width": 0.2, "right_width": 0.3},
+      "layout_opts": {"centre_master": false, "fill_first": "right"},
+      "resolved": {"left_width": 0.2, "right_width": 0.3, "left_rows": 1, "right_rows": "unlimited", "centre_master": false},
+      "warnings": []
+    },
+
+    {
+      "name": "each side is raised to min_width",
+      "global": {"centre_master": false, "min_width": 0.3},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.3, "right_width": 0.3, "left_rows": 1, "right_rows": "unlimited", "centre_master": false},
+      "warnings": [{"rule": "min_width", "workspace": false}, {"rule": "min_width", "workspace": false}]
+    },
+    {
+      "name": "a global min_width over a workspace's own width is the workspace's warning",
+      "global": {"centre_master": false, "min_width": 0.3},
+      "layout_opts": {"left_width": 0.2},
+      "resolved": {"left_width": 0.3, "right_width": 0.3, "left_rows": 1, "right_rows": "unlimited", "centre_master": false},
+      "warnings": [{"rule": "min_width", "workspace": true}, {"rule": "min_width", "workspace": false}]
+    },
+    {
+      "name": "a missing zone isn't raised to min_width",
+      "global": {"centre_master": false, "min_width": 0.3, "right_rows": 0},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.3, "right_width": 0.25, "left_rows": 1, "right_rows": 0, "centre_master": false},
+      "warnings": [{"rule": "min_width", "workspace": false}]
+    },
+
+    {
+      "name": "both sides shrink in proportion to leave min_master_width",
+      "global": {"centre_master": false, "left_width": 0.5, "right_width": 0.4},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.4444444444444444, "right_width": 0.35555555555555557, "left_rows": 1, "right_rows": "unlimited", "centre_master": false},
+      "warnings": [{"rule": "min_master_width", "workspace": false}]
+    },
+    {
+      "name": "one side alone shrinks to leave min_master_width",
+      "global": {"centre_master": false, "right_rows": 0, "left_width": 0.9},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.8, "right_width": 0.25, "left_rows": 1, "right_rows": 0, "centre_master": false},
+      "warnings": [{"rule": "min_master_width", "workspace": false}]
+    },
+    {
+      "name": "a workspace's own wide side shrinks both",
+      "global": {"centre_master": false},
+      "layout_opts": {"right_width": 0.7},
+      "resolved": {"left_width": 0.21052631578947367, "right_width": 0.5894736842105263, "left_rows": 1, "right_rows": "unlimited", "centre_master": false},
+      "warnings": [{"rule": "min_master_width", "workspace": true}]
+    },
+    {
+      "name": "widths that just fit aren't shrunk",
+      "global": {"centre_master": false, "left_width": 0.3, "right_width": 0.5},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.3, "right_width": 0.5, "left_rows": 1, "right_rows": "unlimited", "centre_master": false},
+      "warnings": []
+    },
+
+    {
+      "name": "averaged widths then shrink for Master",
+      "global": {"left_width": 0.5, "right_width": 0.4},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.4, "right_width": 0.4, "left_rows": 1, "right_rows": "unlimited", "centre_master": true},
+      "warnings": [{"rule": "centre_equal_widths", "workspace": false}, {"rule": "min_master_width", "workspace": false}]
+    },
+    {
+      "name": "raised widths then shrink for Master",
+      "global": {"centre_master": false, "min_width": 0.45},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.4, "right_width": 0.4, "left_rows": 1, "right_rows": "unlimited", "centre_master": false},
+      "warnings": [{"rule": "min_width", "workspace": false}, {"rule": "min_width", "workspace": false}, {"rule": "min_master_width", "workspace": false}]
+    },
+
+    {
+      "name": "a Bounded Row limit is capped by min_row_height",
+      "global": {"min_row_height": 0.3, "left_rows": 5},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 3, "right_rows": "unlimited", "centre_master": true},
+      "warnings": [{"rule": "row_limit", "workspace": false}]
+    },
+    {
+      "name": "a workspace's own Row limit is capped, and 1 / 0.1 is 10",
+      "global": {},
+      "layout_opts": {"left_rows": 12},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 10, "right_rows": "unlimited", "centre_master": true},
+      "warnings": [{"rule": "row_limit", "workspace": true}]
+    },
+    {
+      "name": "a Row limit that just fits isn't capped",
+      "global": {},
+      "layout_opts": {"right_rows": 10},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 1, "right_rows": 10, "centre_master": true},
+      "warnings": []
+    },
+    {
+      "name": "both Row limits are capped, each by its own cause",
+      "global": {"min_row_height": 0.5, "left_rows": 3},
+      "layout_opts": {"right_rows": 4},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 2, "right_rows": 2, "centre_master": true},
+      "warnings": [{"rule": "row_limit", "workspace": false}, {"rule": "row_limit", "workspace": true}]
+    },
+    {
+      "name": "a tall min_row_height still leaves one Row",
+      "global": {"min_row_height": 1, "left_rows": 2},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 1, "right_rows": "unlimited", "centre_master": true},
+      "warnings": [{"rule": "row_limit", "workspace": false}]
+    },
+    {
+      "name": "min_row_height 0 caps nothing",
+      "global": {"min_row_height": 0, "left_rows": 50},
+      "layout_opts": {},
+      "resolved": {"left_width": 0.25, "right_width": 0.25, "left_rows": 50, "right_rows": "unlimited", "centre_master": true},
+      "warnings": []
+    },
+
+    {
+      "name": "rules 1, 3, 4 and 5 together, from a workspace and the globals",
+      "global": {"min_width": 0.3, "min_row_height": 0.25, "left_width": 0.1, "right_width": 0.9, "right_rows": 6},
+      "layout_opts": {"left_rows": 0},
+      "resolved": {"left_width": 0.1, "right_width": 0.8, "left_rows": 0, "right_rows": 4, "centre_master": false},
+      "warnings": [{"rule": "centre_needs_sides", "workspace": true}, {"rule": "min_master_width", "workspace": false}, {"rule": "row_limit", "workspace": false}]
     }
   ]
 }

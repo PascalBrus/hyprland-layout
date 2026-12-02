@@ -78,6 +78,9 @@ if(THREECOL_TESTS)
     target_link_libraries(threecol_tests PRIVATE threecol_core GTest::gtest_main glaze::glaze)
     target_compile_definitions(threecol_tests PRIVATE
         THREECOL_RESOLVE_CASES="${CMAKE_CURRENT_SOURCE_DIR}/tests/resolve_cases.json")
+    # A changed case file rebuilds the test, so its cases are discovered again.
+    set_property(SOURCE tests/core/ResolveCasesTest.cpp APPEND PROPERTY OBJECT_DEPENDS
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/resolve_cases.json)
     target_compile_options(threecol_tests PRIVATE ${THREECOL_WARNINGS})
     gtest_discover_tests(threecol_tests)
 
