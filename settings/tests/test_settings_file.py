@@ -5,7 +5,7 @@ import pytest
 
 from catalogue import load
 from keys import Bind
-from settings_file import read, read_binds, read_overrides, read_unbinds, write
+from settings_file import read, read_binds, read_overrides, read_unbinds, read_unbound, write
 
 CAT = load()
 
@@ -256,6 +256,8 @@ def test_the_keys_import_found_read_back_kept_or_not():
     assert read_unbinds(lua) == ["MOD4 + H", 'SUPER + "J"']
     assert read_binds(CAT, lua) == {FOCUS_LEFT: [Bind("SUPER + H")]}
     assert read_unbinds(write(CAT, {})) == []
+    # What the file unbinds when Hyprland loads it: the kept key is a comment.
+    assert read_unbound(lua) == ["MOD4 + H", "SUPER + H"]
 
 
 def test_a_combo_on_two_targets_is_unbound_once_so_both_binds_stay():

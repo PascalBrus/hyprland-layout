@@ -77,24 +77,28 @@ class Window(Adw.ApplicationWindow):
         self.path = path
         self.cat = catalogue.load()
         saved, saved_overrides, saved_binds, unreadable, first_start = {}, {}, {}, None, False
+        saved_unbind, self.unbound = [], []
         try:
             text = path.read_text()
             saved = settings_file.read(self.cat, text)
             saved_overrides = settings_file.read_overrides(self.cat, text)
             saved_binds = settings_file.read_binds(self.cat, text)
+            saved_unbind = settings_file.read_unbinds(text)
+            self.unbound = settings_file.read_unbound(text)
         except FileNotFoundError:
             first_start = True
         except (OSError, UnicodeDecodeError) as e:
             unreadable = f"Couldn't read {path.name}, starting from the defaults: {getattr(e, 'strerror', None) or e}"
-        self.model = Model(self.cat, saved, saved_overrides, saved_binds)
-        # The user's own files are read on every start, for "also set in" and the
-        # rules' layouts; their values are taken only on first start and Re-import.
+        self.model = Model(self.cat, saved, saved_overrides, saved_binds, saved_unbind)
+        # The user's own files are read on every start, for "also set in", the
+        # rules' layouts and the binds that clash; their values and binds are
+        # taken only on first start and Re-import.
         if first_start:
             self.take_import(set())
         else:
             found = lua_import.read(self.cat, entry, skip=path)
             self.also_set = {name: s.where for name, s in found.settings.items()}
-            self.couldnt, self.rules = [], found.rules
+            self.couldnt, self.rules, self.found_binds = [], found.rules, found.binds
         self.layouts = hypr.layouts(self.rules)
         self.move_toast = None  # the "taken from · Undo" toast while it shows
         self.read_live_binds()
@@ -157,8 +161,9 @@ class Window(Adw.ApplicationWindow):
         """Start the model again from the user's files (and Hyprland's live values)."""
         got = lua_import.import_config(self.cat, self.entry, hypr, skip=self.path,
                                        settings_file_sets=settings_file_sets)
-        self.model.take(got.values, got.overrides)
+        self.model.take(got.values, got.overrides, got.binds, got.unbind)
         self.also_set, self.couldnt, self.rules = got.also_set, got.couldnt, got.rules
+        self.found_binds = got.found_binds
 
     def reimport(self):
         try:
@@ -167,6 +172,7 @@ class Window(Adw.ApplicationWindow):
             sets = set()
         self.take_import(sets)
         self.layouts = hypr.layouts(self.rules)
+        self.read_live_binds()
         self.show_inspector()
         self.refresh()
         self.toasts.add_toast(Adw.Toast(title=f"Imported again from {self.entry.name}"))
@@ -299,11 +305,15 @@ class Window(Adw.ApplicationWindow):
     # ── key clashes ──────────────────────────────────────────────────────
 
     def read_live_binds(self):
-        """The binds outside the app, from what Hyprland holds now."""
-        self.outside = clashes.outside(hypr.binds(), self.model.saved_combos())
+        """The binds outside the app, from what Hyprland holds now and the user's files."""
+        self.outside = clashes.outside(hypr.binds(), self.model.saved_combos(), self.found_binds, self.unbound)
 
     def doubles(self):
-        return clashes.doubles(self.model.binds(), self.outside, self.model.label)
+        """Each chip's other binds: outside ones, and the user's own that Save can't remove."""
+        keep_bound, keep_keys = clashes.kept(self.outside)
+        stays = clashes.stays(self.found_binds, self.model.unbind(), keep_bound, keep_keys)
+        others = {combo: self.outside.get(combo, []) + stays.get(combo, []) for combo in {*self.outside, *stays}}
+        return clashes.doubles(self.model.binds(), others, self.model.label)
 
     def moved(self, move):
         """A combo was taken from another target: say so, with Undo, until the screen is left or Saved."""
@@ -508,9 +518,11 @@ class Window(Adw.ApplicationWindow):
             for bind in self.model.combos(target.lua):
                 if others := doubles.get((target.lua, bind.combo)):
                     # Inline under the target, like a Validation warning.
+                    loud = any(o.by_hand for o in others)
                     warning = Adw.ActionRow(title=f"{bind.combo}: {clashes.warning(others)}", use_markup=False,
-                                            css_classes=["warning"])
-                    warning.add_prefix(Gtk.Image(icon_name="dialog-warning-symbolic"))
+                                            css_classes=["error" if loud else "warning"])
+                    warning.add_prefix(Gtk.Image(icon_name="dialog-error-symbolic" if loud
+                                                 else "dialog-warning-symbolic"))
                     group.add(warning)
         return group
 
@@ -612,7 +624,10 @@ class Window(Adw.ApplicationWindow):
                                tooltip_text=bind.options.get(DESCRIPTION) or None))
         if others:
             text = clashes.warning(others)
-            icon = Gtk.Button(icon_name="dialog-warning-symbolic", css_classes=["flat", "warning-badge"],
+            # Louder for a bind Save can't remove: it must be removed by hand.
+            loud = any(o.by_hand for o in others)
+            icon = Gtk.Button(icon_name="dialog-error-symbolic" if loud else "dialog-warning-symbolic",
+                              css_classes=["flat", "error" if loud else "warning-badge"],
                               can_focus=False, tooltip_text=text)
             icon.update_property([Gtk.AccessibleProperty.LABEL], [f"Double bind on {bind.combo}: {text}"])
             chip.append(icon)
@@ -844,8 +859,10 @@ class Window(Adw.ApplicationWindow):
         Adw.Dialog(child=view, content_width=720, content_height=560).present(self)
 
     def settings_lua(self):
+        keep_bound, keep_keys = clashes.kept(self.outside)
         return settings_file.write(self.cat, self.model.values(), self.model.overrides(), self.model.binds(),
-                                   always=set(self.also_set), keep_bound=self.outside.keys())
+                                   always=set(self.also_set), keep_bound=keep_bound, keep_keys=keep_keys,
+                                   unbind=self.model.unbind())
 
     def save(self):
         self.end_move()
@@ -864,6 +881,7 @@ class Window(Adw.ApplicationWindow):
             self.toasts.add_toast(Adw.Toast(title=f"Couldn't save: {e.strerror}", timeout=0))
             return
         self.model.mark_saved()
+        self.unbound = settings_file.read_unbound(lua)
         self.layouts = hypr.layouts(self.rules)
         # Hyprland reloads the file it watches: ask again for its binds once it has.
         GLib.timeout_add(RELOAD_WAIT_MS, self.after_reload)

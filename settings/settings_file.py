@@ -6,6 +6,7 @@
     overrides = read_overrides(cat, lua) # workspace -> {setting name -> value}
     binds = read_binds(cat, lua)         # Bind target Lua -> [Bind]
     keys = read_unbinds(lua)             # the keys import found, unbound in the user's spelling
+    keys = read_unbound(lua)             # every key it unbinds when Hyprland loads it
 
 write() gives the header, then pcall(hl.config, {...}) holding the values
 that differ from the Catalogue default, plus those in `always`: the settings
@@ -271,6 +272,14 @@ _UNBIND = re.compile(r'(?:-- )?hl\.unbind\(("(?:[^"\\]|\\.)*")\)' + re.escape(FO
 def read_unbinds(text: str) -> list[str]:
     """The keys import found, as write() was given them, kept or not."""
     return [_unlua_string(m[1]) for line in text.splitlines() if (m := _UNBIND.match(line))]
+
+
+_UNBOUND = re.compile(r'hl\.unbind\(("(?:[^"\\]|\\.)*")\)')
+
+
+def read_unbound(text: str) -> list[str]:
+    """Every key the file unbinds when Hyprland loads it (not the kept ones, which are comments)."""
+    return [_unlua_string(m[1]) for line in text.splitlines() if (m := _UNBOUND.match(line))]
 
 
 def _read_options(body: str) -> dict | None:
