@@ -140,6 +140,7 @@ def test_uninstall_leaves_the_settings_file_and_says_why_the_require_should_go(h
     assert (hypr / "hyprland.lua").read_text() == config
     assert f"{hypr / 'threecol-settings.lua'}, stays" in done.stdout
     assert 'require("threecol-settings")' in done.stdout and "hyprland.lua:4" in done.stdout
+    assert "No display to show the consent dialog on, so your config is unchanged" in done.stdout
 
 
 def test_uninstall_reads_the_config_given_with_config(home, tmp_path):

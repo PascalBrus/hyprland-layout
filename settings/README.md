@@ -92,7 +92,7 @@ threecol-settings --uninstall
 hyprpm remove threecol
 ```
 
-`--uninstall` removes exactly the files `install.sh` installed and needs no clone. It doesn't remove your Settings file, which holds your settings, nor the backups and history in `~/.local/state/threecol-settings/`. It then offers, in the consent dialog, to remove the line that loads the Settings file: **Remove it for me** takes out the line and the marker above it, after a backup, and **Copy line** copies it for you to remove by hand.
+`--uninstall` removes exactly the files `install.sh` installed and needs no clone. It doesn't remove your Settings file, which holds your settings, nor the backups and history in `~/.local/state/threecol-settings/`. It then offers, in the consent dialog, to remove the line that loads the Settings file: **Remove it for me** takes out the line and the marker above it, after a backup, and **Copy line** copies it for you to remove by hand. Run without a display, from a TTY or over SSH, it shows no dialog and leaves your config unchanged: it prints the line and where it is, for you to remove by hand. Like the app, it finds the running Hyprland's `hyprland.lua`; `--config PATH` names another.
 
 If you remove threecol first, the app notices on its next start: threecol isn't loaded and `hyprpm list` doesn't name it. Its threecol banner then offers **Uninstall the app…**, which does the same as `--uninstall`.
 

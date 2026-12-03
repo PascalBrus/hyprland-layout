@@ -1709,8 +1709,12 @@ def uninstall(environ, config: str | None = None) -> int:
     removed = installer.uninstall(where)
     print(f"Uninstalled the Settings app: removed {len(removed)} files.")
     print(installer.left_behind(settings, require), flush=True)
-    if require is not None and (environ.get("WAYLAND_DISPLAY") or environ.get("DISPLAY")):
+    if require is None:
+        return 0
+    if environ.get("WAYLAND_DISPLAY") or environ.get("DISPLAY"):
         Uninstaller(require, config_locate.state_dir(environ)).run([sys.argv[0]])
+    else:
+        print("No display to show the consent dialog on, so your config is unchanged: remove the line by hand.")
     return 0
 
 
