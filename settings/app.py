@@ -1376,8 +1376,8 @@ class Window(Adw.ApplicationWindow):
         except (OSError, UnicodeDecodeError) as e:
             self.toasts.add_toast(Adw.Toast(title=f"Couldn't read it: {_why(e)}"))
             return
-        self.take_unsaved(text, f"The version from before the Save of {history.shown(history.stamp_of(path.name) or path.name)} is back as"
-                                " unsaved changes")
+        when = history.shown(history.stamp_of(path.name) or path.name)
+        self.take_unsaved(text, f"The version from before the Save of {when} is back as unsaved changes")
 
     def _outside_bar(self):
         """Reload / Keep mine, when the Settings file changed on disk with changes unsaved here."""

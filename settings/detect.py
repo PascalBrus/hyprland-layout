@@ -37,7 +37,8 @@ class Detected:
     def lacking(self, still: bool = False) -> str:
         """"2 settings need a newer threecol", for the count by Save and Check again's toast."""
         n = len(self.missing)
-        return f"{n} setting{'' if n == 1 else 's'} {'still ' if still else ''}need{'s' if n == 1 else ''} a newer threecol"
+        need = "still " * still + ("needs" if n == 1 else "need")
+        return f"{n} setting{'' if n == 1 else 's'} {need} a newer threecol"
 
     def commented(self, file_has) -> set:
         """What Save writes as commented-out lines; `file_has`: those the Settings file has now."""
