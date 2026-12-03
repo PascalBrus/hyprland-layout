@@ -38,6 +38,7 @@ from gif_view import gif_view  # noqa: E402
 from keys import CANCEL, DESCRIPTION, FIXED, SWITCHES, ComboError, clicked, recorded  # noqa: E402
 from model import Model, text_of  # noqa: E402
 from per_workspace import rows as workspace_rows, scope_note  # noqa: E402
+from scope import workspace_title  # noqa: E402
 from search import hits  # noqa: E402
 
 APP_ID = installer.APP_ID
@@ -1115,7 +1116,7 @@ class Window(Adw.ApplicationWindow):
         self.workspace_widgets = {}
         saved = settings_file.read_overrides(self.cat, self.saved_text or "")
         for r in workspace_rows(self.model, setting, self.layouts, monitor):
-            title = resolve.workspace_title(r.scope[1])
+            title = workspace_title(r.scope[1])
             note = r.note or ""
             if setting.name in self.detected.missing and setting.name in saved.get(r.scope, {}):
                 note = _not_applied(saved[r.scope][setting.name])

@@ -50,6 +50,7 @@ import re
 
 from catalogue import Catalogue, valid
 from keys import DESCRIPTION, FIXED, SWITCHES, Bind, ComboError, key_string, parse
+from scope import MONITOR, MONITOR_WORKSPACE, WORKSPACE, Scope, parse as parse_selector
 
 HEADER = "-- Written by threecol-settings; edits here are overwritten on Save."
 
@@ -175,33 +176,19 @@ def _write_config(cat: Catalogue, values: dict, overrides: dict | None, always, 
     ])
 
 
-def _selector(scope) -> str:
-    """The workspace string of the rule that writes `scope`."""
-    monitor, workspace = scope
-    if monitor is None:
-        return workspace
-    if workspace is None:
-        return f"m[desc:{monitor}]"
-    return f"r[{workspace}-{workspace}] m[desc:{monitor}]"
+def _scope(selector: str) -> Scope:
+    """The scope a rule's workspace string writes; any other m[…] rule a saved file
+    has is kept as the Workspace override it was saved as."""
+    return parse_selector(selector) or Scope(None, selector)
 
 
-_MONITOR = re.compile(r"(?:r\[([1-9][0-9]*)-\1\] )?m\[desc:([^\]]*[^\]\s][^\]]*)\]")
-
-
-def _scope(selector: str):
-    """The scope a rule's workspace string writes: the inverse of _selector."""
-    if m := _MONITOR.fullmatch(selector):
-        return (m[2], m[1])
-    return (None, selector)
-
-
-def _in_file_order(overrides: dict) -> list:
+def _in_file_order(overrides: dict) -> list[Scope]:
     """The scopes, weakest first: Workspace overrides as listed, then Monitor overrides by description,
     then Monitor workspace overrides by description and workspace number."""
-    workspace = [s for s in overrides if s[0] is None]
-    monitor = sorted((s for s in overrides if s[0] is not None and s[1] is None), key=lambda s: s[0])
-    both = sorted((s for s in overrides if s[0] is not None and s[1] is not None),
-                  key=lambda s: (s[0], int(s[1])))
+    scopes = [Scope(*s) for s in overrides]
+    workspace = [s for s in scopes if s.kind == WORKSPACE]
+    monitor = sorted((s for s in scopes if s.kind == MONITOR), key=lambda s: s.monitor)
+    both = sorted((s for s in scopes if s.kind == MONITOR_WORKSPACE), key=lambda s: (s.monitor, int(s.workspace)))
     return workspace + monitor + both
 
 
@@ -215,7 +202,7 @@ def _workspace_rules(cat: Catalogue, overrides: dict, missing: set) -> list[str]
         lines += [
             "",
             "hl.workspace_rule({",
-            _INDENT + f"workspace = {_lua_string(_selector(scope))},",
+            _INDENT + f"workspace = {_lua_string(scope.selector)},",
             _INDENT + "layout_opts = {",
             *(_INDENT * 2 + _setting_line(name, name, opts[name], missing) for name in keys),
             _INDENT + "},",

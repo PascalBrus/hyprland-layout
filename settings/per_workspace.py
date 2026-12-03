@@ -6,7 +6,7 @@
         r.scope, r.text, r.source, ...                       # r.scope: (monitor, workspace)
     scope_note(setting)   # GLOBAL_ONLY, or None for a per-workspace setting
 
-Under All monitors: a row per Workspace override's scope (model.Scope). Its
+Under All monitors: a row per Workspace override's scope (scope.Scope). Its
 text is "global" while the workspace follows the global value; its source is
 None.
 
@@ -26,11 +26,13 @@ from dataclasses import dataclass
 
 from catalogue import Setting
 from hypr import Layouts
-from model import Model, Scope, numbered, text_of
+from model import Model, text_of
+from scope import MONITOR, MONITOR_WORKSPACE, WORKSPACE, Scope, numbered
 
 GLOBAL = "global"
-SOURCES = {"monitor workspace": "from this workspace on this monitor", "monitor": "from this monitor",
-           "workspace": "from All monitors", "global": "from global"}
+# Where a value under a monitor comes from, by the kind of scope that sets it (None: the global value).
+SOURCES = {MONITOR_WORKSPACE: "from this workspace on this monitor", MONITOR: "from this monitor",
+           WORKSPACE: "from All monitors", None: "from global"}
 GLOBAL_ONLY = "Global only: this setting applies to every workspace and can't be set per workspace."
 
 
@@ -65,10 +67,8 @@ def _on_monitor(model: Model, setting: Setting, layouts: Layouts, monitor: str) 
     for workspace in dict.fromkeys(workspaces):
         scope = (monitor, workspace)
         value, source = model.applies(setting.name, monitor, workspace)
-        kind = ("global" if source is None else "workspace" if source[0] is None
-                else "monitor" if source[1] is None else "monitor workspace")
         out.append(Row(scope, text_of(value), source == scope, (scope, setting.name) in changed,
-                       _note(workspace, layouts), SOURCES[kind]))
+                       _note(workspace, layouts), SOURCES[source and Scope(*source).kind]))
     return out
 
 

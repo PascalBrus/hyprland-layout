@@ -30,6 +30,7 @@ from pathlib import Path
 import config_locate
 from catalogue import Catalogue, valid
 from keys import DESCRIPTION, FIXED, SWITCHES, Bind, ComboError, key_string, parse
+from scope import parse as parse_selector
 
 
 @dataclass(frozen=True)
@@ -437,7 +438,7 @@ def _workspace_rule(self, path, args, line, context):
         self.found.rules.append({"workspaceString": workspace, "layout": layout})
     if opts is None:
         return
-    scope = _scope(workspace)
+    scope = parse_selector(workspace)  # whitespace between its statements as Hyprland skips it
     if scope is None:
         self.couldnt(path, workspace_line, f"layout_opts for workspace {workspace}: only m[desc:…] and"
                                            " r[N-N] m[desc:…] rules import; Hyprland still applies this one")
@@ -457,20 +458,6 @@ def _workspace_rule(self, path, args, line, context):
             continue
         self.found.overrides.setdefault(scope, {})[key] = Set(value, self.where(path, key_line))
         self.found.steps.append(config_locate.Touch(self.where(path, key_line)))
-
-
-# Hyprland skips C isspace() whitespace around bracket statements, and keeps what's inside as written.
-_MONITOR = re.compile(r"[ \t\n\v\f\r]*(?:r\[([1-9][0-9]*)-\1\][ \t\n\v\f\r]*)?"
-                      r"m\[desc:([^\]]*[^\]\s][^\]]*)\][ \t\n\v\f\r]*")
-
-
-def _scope(workspace: str):
-    """The scope a rule's workspace string sets, or None for a monitor rule of another shape."""
-    if m := _MONITOR.fullmatch(workspace):
-        return (m[2], m[1])
-    if "m[" in workspace:
-        return None
-    return (None, workspace)
 
 
 @handles("hl.bind")

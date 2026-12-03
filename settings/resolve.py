@@ -22,7 +22,7 @@ The rules run in the plugin's order, after layout_opts are merged:
    proportion);
 5. a Bounded Row limit is at most 1 / min_row_height (else capped).
 
-A warning belongs to a scope (`scope` is its key, model.Scope) exactly when
+A warning belongs to a scope (`scope` is its key, a scope.Scope) exactly when
 the plugin names the workspace in it: its own layout_opts caused it. Under a
 monitor, the layout_opts are merged from several scopes, and the warning
 belongs to the strongest scope that set one of its settings; its fix sets
@@ -34,7 +34,8 @@ tests/resolve_cases.json is run against both, so they can't drift.
 import math
 from dataclasses import dataclass, field, replace
 
-from model import PLACES, Scope, text_of
+from model import PLACES, text_of
+from scope import MONITOR, MONITOR_WORKSPACE, WORKSPACE, Scope
 
 CENTRE_NEEDS_SIDES = "centre_needs_sides"
 CENTRE_EQUAL_WIDTHS = "centre_equal_widths"
@@ -111,12 +112,13 @@ def warnings(values: dict, overrides: dict) -> list[RuleWarning]:
 
 def _places(overrides: dict) -> list[Scope]:
     """The (monitor, workspace) places whose settings an override changes."""
-    workspaces = [ws for (m, ws), opts in overrides.items() if opts and m is None]
-    places = [(None, ws) for ws in workspaces]
-    for (m, ws), opts in overrides.items():
-        if opts and m is not None and ws is None:
-            places += [(m, None)] + [(m, w) for w in workspaces]
-    places += [scope for scope, opts in overrides.items() if opts and None not in scope]
+    scopes = [Scope(*scope) for scope, opts in overrides.items() if opts]
+    workspaces = [s.workspace for s in scopes if s.kind == WORKSPACE]
+    places = [Scope(None, ws) for ws in workspaces]
+    for s in scopes:
+        if s.kind == MONITOR:
+            places += [s] + [Scope(s.monitor, w) for w in workspaces]
+    places += [s for s in scopes if s.kind == MONITOR_WORKSPACE]
     return list(dict.fromkeys(places))
 
 
@@ -146,18 +148,8 @@ def describe(warning: RuleWarning, labels: dict, names: dict | None = None) -> s
         text = f"{named(first)} doesn't fit {named('min_row_height')}."
     if warning.where is None:
         return text
-    monitor, workspace = warning.where
-    if monitor is None:
-        return f"{workspace_title(workspace)}: {text}"
-    monitor = (names or {}).get(monitor, monitor)
-    if workspace is None:
-        return f"On {monitor}: {text}"
-    return f"{workspace_title(workspace)} on {monitor}: {text}"
-
-
-def workspace_title(workspace: str) -> str:
-    """How the app names a workspace: Workspace 3, name:web."""
-    return f"Workspace {workspace}" if workspace.isdigit() else workspace
+    where = Scope(*warning.where)
+    return f"{'On ' if where.kind == MONITOR else ''}{where.title(names)}: {text}"
 
 
 def apply_fix(model, warning: RuleWarning) -> None:
