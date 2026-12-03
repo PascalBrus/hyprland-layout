@@ -1,8 +1,9 @@
 """The monitors the Settings app offers in its monitor selector.
 
     found = known(hypr_reply)       # `hyprctl monitors all -j`; [] with Hyprland down
-    for c in choices(found):        # All monitors first, then each monitor
-        c.monitor, c.label, c.short, c.why_not
+    for c in choices(found, model): # All monitors first, then each monitor, then the
+        c.monitor, c.label, c.short, c.why_not   # model's monitors Hyprland doesn't know ("not connected")
+    description = typed(text)       # Add a monitor…: ValueError with the reason (blank, a ])
     s = shown(model, setting, c.monitor)   # s.text, s.source (INHERITED, EVERY_MONITOR, None), s.editable
     names = overridden(model, c.monitor)   # the settings its Monitor override sets
     BINDS_EVERY_MONITOR                    # what a dispatcher's inspector says under a monitor
@@ -17,6 +18,7 @@ from catalogue import Setting
 from model import Model, text_of
 
 ALL = "All monitors"
+NOT_CONNECTED = "not connected"
 
 
 @dataclass(frozen=True)
@@ -48,11 +50,13 @@ class Choice:
     why_not: str | None
 
 
-def choices(found: list[Monitor]) -> list[Choice]:
-    """All monitors, then each known monitor.
+def choices(found: list[Monitor], model: Model | None = None) -> list[Choice]:
+    """All monitors, then each known monitor, then the model's other monitors.
 
     Monitors with the same description are one choice: m[desc:…] can't tell
-    them apart. It is "disabled" only when every one of them is.
+    them apart. It is "disabled" only when every one of them is. A monitor
+    with a scope in `model` that Hyprland doesn't know is "not connected",
+    sorted by description; one whose scopes are all gone (after Save) isn't listed.
     """
     by_description: dict[str, list[Monitor]] = {}
     for m in found:
@@ -62,7 +66,21 @@ def choices(found: list[Monitor]) -> list[Choice]:
         short = ", ".join(m.name for m in same)
         parts = [short, description] + (["disabled"] if all(m.disabled for m in same) else [])
         out.append(Choice(description, " · ".join(p for p in parts if p), short, _why_not(description)))
+    kept = {monitor for monitor, _workspace in (model.scopes() if model else []) if monitor is not None}
+    for description in sorted(kept - set(by_description)):
+        out.append(Choice(description, f"{description} · {NOT_CONNECTED}", description, _why_not(description)))
     return out
+
+
+def typed(text: str) -> str:
+    """The description typed in Add a monitor…, stripped; ValueError with the reason if it can't be used."""
+    description = text.strip()
+    if not description:
+        raise ValueError("Type the monitor's description, as `hyprctl monitors all` shows it")
+    why_not = _why_not(description)
+    if why_not:
+        raise ValueError(why_not)
+    return description
 
 
 def _why_not(description: str) -> str | None:
