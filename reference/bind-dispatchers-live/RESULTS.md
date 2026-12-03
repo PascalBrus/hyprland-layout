@@ -312,3 +312,14 @@ Probed in the nested instance: `hyprctl plugin load` and `plugin unload` each gi
 **Found (and fixed):** builds before #81 have a bool `plugin:threecol:wrap`, so a `wrap = { }` table holding only commented-out lines gave "error setting 'plugin.threecol.wrap': boolean type requires a bool". A table whose settings the build all lacks is now commented out whole.
 
 Also rerun, all PASS: `live98.py` 2/2, `live114.py` 5/5, `live113.py` 7/7, `live105.py` 6/6, `live106.py` 4/4.
+
+## #120: install, update, uninstall (2026-12-03)
+
+- The app from branch `ticket/120` (on `settings-app-103-rest`), `live120.py all`, into a throwaway HOME (`nest/s120/home`). hyprpm itself isn't run (it writes `/var/cache/hyprpm` with sudo); its build steps are run as hyprpm 0.57.2 runs them, per `live97.py`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `live120.py refresh_only_when_installed` | `hyprpm.toml`'s steps in a fresh clone: the cmake steps build `build/threecol.so`, and the last step, `settings/install.sh --if-installed \|\| true`, leaves a clean HOME empty; after `install.sh`, a rebuild of a newer commit re-stamps that commit and copies its new module, nothing else changed | PASS |
+| `live120.py gone_offer_and_uninstall` | The installed app, threecol unloaded, a `hyprpm` that lists nothing: the banner says threecol "looks removed" with **Uninstall the app…**; listed again, **Check again** brings back the load step, and back again. **Uninstall** empties the HOME; the next dialog's **Remove it for me** takes out the marker and the `require`, the Settings file stays, the banner says the app is uninstalled, and a reload gives no config errors | PASS |
+| `live120.py installed_app_with_threecol_listed` | threecol unloaded but listed by `hyprpm`: the load-step banner with **Check again**, no offer | PASS |
+| `live120.py uninstall_command` | `threecol-settings --uninstall` in the nested instance: prints that the Settings file stays and the `require` to remove, empties the HOME, shows the consent dialog; its **Remove it for me** (`app.consent`) takes the line out, the Settings file stays, the command ends | PASS |
