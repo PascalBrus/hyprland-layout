@@ -2,7 +2,7 @@
 
     python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows] [--uninstall]
 
-The thin GTK layer over catalogue, model, controls, per_workspace, search,
+The thin GTK layer over catalogue, model, controls, per_workspace, monitors, search,
 settings_file, resolve, lua_import, clashes, config_locate, errors, saving,
 history, detect and installer. It isn't unit-tested; it is checked by
 running it.
@@ -27,6 +27,7 @@ import history  # noqa: E402
 import hypr  # noqa: E402
 import installer  # noqa: E402
 import lua_import  # noqa: E402
+import monitors  # noqa: E402
 import resolve  # noqa: E402
 import saving  # noqa: E402
 import settings_file  # noqa: E402
@@ -166,6 +167,9 @@ class Window(Adw.ApplicationWindow):
         self.settings = {s.name: s for s in self.cat.settings}
         self.entries = {**self.settings, **{d.readme: d for d in self.cat.dispatchers}}
         self.selected = self.entries.get(select, self.cat.settings[0])
+        # The monitor selector: its choices, and the one being viewed (None: All monitors).
+        self.monitor_choices = monitors.choices(hypr.monitors())
+        self.viewing = self.monitor_choices[0]
         self.expanded = {group: True for group in self.cat.groups}  # for the session
         self.searching = False
         self.key_mode = "type"  # the Keys group's Record / Type switch, for the session
@@ -228,6 +232,15 @@ class Window(Adw.ApplicationWindow):
         uninstall = Gio.SimpleAction.new("uninstall", None)
         uninstall.connect("activate", lambda *_: self.ask_uninstall())
         self.add_action(uninstall)
+        # #126: the monitor selector's radio items: a description, "" for All
+        # monitors. On D-Bus for the live checks.
+        self.view_action = Gio.SimpleAction.new_stateful("view-monitor", GLib.VariantType.new("s"),
+                                                         GLib.Variant("s", ""))
+        self.view_action.connect("change-state", lambda _a, to: self.view_monitor(to.get_string() or None))
+        self.add_action(self.view_action)
+        unavailable = Gio.SimpleAction.new("monitor-unavailable", None)
+        unavailable.set_enabled(False)  # greys out the monitors that can't be picked
+        self.add_action(unavailable)
 
         self.title = Adw.WindowTitle(title=TITLE)
         header = Adw.HeaderBar(title_widget=self.title)
@@ -240,6 +253,10 @@ class Window(Adw.ApplicationWindow):
         self.missing_count = Gtk.Label(css_classes=["dim-label"], visible=False,
                                        tooltip_text=f"Your threecol build lacks them: {UPDATE}, then Check again")
         header.pack_end(self.missing_count)
+        self.monitor_button = Gtk.MenuButton(label=monitors.ALL, always_show_arrow=True,
+                                             menu_model=self._monitor_menu(),
+                                             tooltip_text="Which monitor's settings you're looking at")
+        header.pack_start(self.monitor_button)
         preview = Gtk.Button(label="Settings file", tooltip_text="What Save would write")
         preview.connect("clicked", lambda *_: self.show_file())
         header.pack_start(preview)
@@ -396,6 +413,7 @@ class Window(Adw.ApplicationWindow):
         # A tall inspector would otherwise get its minimum height, and the GIF,
         # which may shrink, would give up the difference.
         right.get_child().set_vscroll_policy(Gtk.ScrollablePolicy.NATURAL)
+        self.inspector_scroll = right
         paned = Gtk.Paned(start_child=left, end_child=right, position=430, shrink_start_child=False,
                           shrink_end_child=False)
         return paned
@@ -426,6 +444,37 @@ class Window(Adw.ApplicationWindow):
         self.selected = entry
         self.show_inspector()
 
+    # ── the monitor selector ─────────────────────────────────────────────
+
+    def _monitor_menu(self):
+        menu = Gio.Menu()
+        for c in self.monitor_choices:
+            label = c.label.replace("_", "__")  # a menu label's _ marks a mnemonic
+            if c.why_not:
+                menu.append(f"{label} ({c.why_not})", "win.monitor-unavailable")
+            else:
+                item = Gio.MenuItem.new(label, None)
+                item.set_action_and_target_value("win.view-monitor", GLib.Variant("s", c.monitor or ""))
+                menu.append_item(item)
+        return menu
+
+    def view_monitor(self, monitor):
+        """Look at `monitor`'s settings (a description; None: All monitors), keeping the selection,
+        search and both lists' scroll."""
+        choice = next((c for c in self.monitor_choices if c.monitor == monitor and not c.why_not), None)
+        if choice is None:
+            return
+        self.end_move()
+        self.view_action.set_state(GLib.Variant("s", monitor or ""))
+        self.viewing = choice
+        self.monitor_button.set_label(choice.short)
+        scroll = self.inspector_scroll.get_vadjustment()
+        at = scroll.get_value()
+        self.show_inspector()
+        self.refresh()
+        # The rebuilt inspector has its height once laid out.
+        GLib.idle_add(lambda: scroll.set_value(at) and False)
+
     # ── state shown everywhere ───────────────────────────────────────────
 
     def refresh(self):
@@ -442,13 +491,15 @@ class Window(Adw.ApplicationWindow):
                                 else "Saved; your binds changed, Save updates the file" if stale and not build
                                 else "Saved; your threecol build changed, Save updates the file" if stale
                                 else "Saved, not applied yet" if self.saving.unapplied else "Saved")
+        self.title.set_title(TITLE if self.viewing.monitor is None else f"{TITLE} on {self.viewing.short}")
+        self.title.set_tooltip_text(self.viewing.label)
         self.couldnt_button.set_label(f"Couldn't import ({len(self.couldnt)})")
         self.couldnt_button.set_visible(bool(self.couldnt))
         self.save_action.set_enabled(self.model.dirty or stale)
         self.discard_action.set_enabled(self.model.dirty)
         for entry in self.cat.settings:
             row, value, dot = self.rows[_key(entry)]
-            value.set_label(self.model.text(entry.name))
+            value.set_label(monitors.shown(self.model, entry, self.viewing.monitor).text)
             dot.set_visible(entry.name in changed)
             lacks = entry.name in self.detected.missing  # greyed out in place, still searchable
             row.set_subtitle(NEEDS_NEWER if lacks else "")
@@ -467,7 +518,7 @@ class Window(Adw.ApplicationWindow):
             count.set_label(str(sum(row.get_visible() for row in rows)))
             count.set_visible(collapsed)
             dot.set_visible(collapsed and group in groups)
-        if hasattr(self, "reset_button") and isinstance(self.selected, catalogue.Setting):
+        if getattr(self, "reset_button", None) and isinstance(self.selected, catalogue.Setting):
             self.reset_button.set_visible(self.selected.name in self.model.changed_globals())
             if self.selected.per_workspace and hasattr(self, "workspace_widgets"):
                 for r in workspace_rows(self.model, self.selected, self.layouts):
@@ -609,23 +660,32 @@ class Window(Adw.ApplicationWindow):
             if entry.name in self.also_set:
                 box.append(Gtk.Label(label=f"Also set in {self.also_set[entry.name]}, overridden by Save", xalign=0,
                                      wrap=True, selectable=True, css_classes=["dim-label"]))
-            box.append(self._setting_group(entry))
-            self.global_warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
-                                           css_classes=["card"], visible=False)
-            box.append(self.global_warnings)
-            if entry.per_workspace:
-                box.append(self._workspace_group(entry))
-                box.get_last_child().set_sensitive(not lacks)  # its rows' buttons and Add a workspace too
+            if self.viewing.monitor is not None:
+                # Under a monitor: what applies there, read-only until editing per monitor comes (#127).
+                box.append(self._monitor_setting_group(entry))
             else:
-                box.append(Gtk.Label(label=scope_note(entry), xalign=0, wrap=True, css_classes=["dim-label"]))
+                box.append(self._setting_group(entry))
+                self.global_warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                               css_classes=["card"], visible=False)
+                box.append(self.global_warnings)
+                if entry.per_workspace:
+                    box.append(self._workspace_group(entry))
+                    box.get_last_child().set_sensitive(not lacks)  # its rows' buttons and Add a workspace too
+                else:
+                    box.append(Gtk.Label(label=scope_note(entry), xalign=0, wrap=True, css_classes=["dim-label"]))
             if dispatchers := catalogue.switched(self.cat, entry.name):
                 box.append(self._dispatchers_group(dispatchers))
         else:
             box.append(Gtk.Label(label=entry.readme, xalign=0, selectable=True,
                                  css_classes=["dim-label", "monospace"]))
+            under_monitor = self.viewing.monitor is not None
+            if under_monitor:
+                box.append(Gtk.Label(label=monitors.BINDS_EVERY_MONITOR, xalign=0, wrap=True,
+                                     css_classes=["dim-label"]))
             if switches := catalogue.switches(self.cat, entry):
-                box.append(self._switches_group(switches))
+                box.append(self._switches_group(switches))  # its links still open the switches
             box.append(self._keys_group(entry))
+            box.get_last_child().set_sensitive(not under_monitor)
         self.inspector.set_child(box)
         self.refresh_warnings()
 
@@ -657,6 +717,7 @@ class Window(Adw.ApplicationWindow):
                                 else setting.name, use_markup=False)
             for widget in self._control(setting, self.model.value(setting.name),
                                         lambda v, name=setting.name: self.change(name, v)):
+                widget.set_sensitive(widget.get_sensitive() and self.viewing.monitor is None)  # global only
                 row.add_suffix(widget)
             row.add_suffix(self._link(setting.label, setting.name))
             group.add(row)
@@ -913,6 +974,25 @@ class Window(Adw.ApplicationWindow):
             row.add_suffix(widget)
         group.add(row)
         self.refresh()
+        return group
+
+    def _monitor_setting_group(self, setting):
+        """Under a monitor: the value that applies there and where it comes from.
+
+        A global-only setting keeps its control, greyed out: it applies on every monitor.
+        """
+        self.reset_button = None
+        s = monitors.shown(self.model, setting, self.viewing.monitor)
+        group = Adw.PreferencesGroup()
+        row = Adw.ActionRow(title=f"All workspaces on {self.viewing.short}", subtitle=s.source or "",
+                            use_markup=False)
+        if s.editable:
+            row.add_suffix(Gtk.Label(label=s.text, css_classes=["dim-label"]))
+        else:
+            for widget in self._widgets(setting, self.model.value(setting.name), lambda _v: None):
+                widget.set_sensitive(False)
+                row.add_suffix(widget)
+        group.add(row)
         return group
 
     def _workspace_group(self, setting):
