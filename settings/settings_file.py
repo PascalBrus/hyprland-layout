@@ -21,11 +21,15 @@ hl.config doesn't raise on a plugin.threecol key it doesn't know, it lists
 Hyprland runs the config once before it loads plugins. Then one
 hl.workspace_rule per Workspace override, scope (None, workspace): the
 user's exact workspace string and layout_opts, nothing else, so Hyprland merges it field by field
-with the user's own rule for that string. A setting the running threecol
+with the user's own rule for that string. Then one per Monitor override,
+scope (description, None), as workspace "m[desc:<description>]", sorted by
+description so the file doesn't churn: Hyprland merges every matching rule
+in config order, so the later Monitor override wins (ADR 0002). Rules hold
+layout_opts only, never monitor or layout. A setting the running threecol
 build lacks (`missing`, #101) is written, globally and in layout_opts, as a
 NEEDS_NEWER comment line holding its value, which read() and
 read_overrides() read back: Hyprland would list an unknown key as a config
-error on every reload. A workspace with no overrides is
+error on every reload. A scope with no overrides is
 left out. Then the binds: each combo as hl.unbind(key) and then
 hl.bind(key, <target Lua>, opts), so it replaces any earlier bind on that
 key, in Catalogue order and outside the pcall: they are Hyprland's own
@@ -169,16 +173,44 @@ def _write_config(cat: Catalogue, values: dict, overrides: dict | None, always, 
     ])
 
 
+def _selector(scope) -> str | None:
+    """The workspace string of the rule that writes `scope`, or None for a scope not written yet."""
+    monitor, workspace = scope
+    if monitor is None:
+        return workspace
+    if workspace is None:
+        return f"m[desc:{monitor}]"
+    return None  # Monitor workspace overrides: #128
+
+
+_MONITOR = re.compile(r"m\[desc:([^\]]*\S[^\]]*)\]")
+
+
+def _scope(selector: str):
+    """The scope a rule's workspace string writes: the inverse of _selector."""
+    if m := _MONITOR.fullmatch(selector):
+        return (m[1], None)
+    return (None, selector)
+
+
+def _in_file_order(overrides: dict) -> list:
+    """The scopes, weakest first: Workspace overrides as listed, then Monitor overrides by description."""
+    workspace = [s for s in overrides if s[0] is None]
+    monitor = sorted((s for s in overrides if s[0] is not None and s[1] is None), key=lambda s: s[0])
+    return workspace + monitor
+
+
 def _workspace_rules(cat: Catalogue, overrides: dict, missing: set) -> list[str]:
     lines = []
-    for (monitor, workspace), opts in overrides.items():
+    for scope in _in_file_order(overrides):
+        opts = overrides[scope]
         keys = [s.name for s in cat.settings if s.name in opts]
-        if monitor is not None or not keys:  # Monitor overrides aren't written yet
+        if not keys:
             continue
         lines += [
             "",
             "hl.workspace_rule({",
-            _INDENT + f"workspace = {_lua_string(workspace)},",
+            _INDENT + f"workspace = {_lua_string(_selector(scope))},",
             _INDENT + "layout_opts = {",
             *(_INDENT * 2 + _setting_line(name, name, opts[name], missing) for name in keys),
             _INDENT + "},",
@@ -294,7 +326,7 @@ def _read_overrides(cat: Catalogue, text: str) -> tuple[dict, set]:
             in_opts = False
         elif in_opts and (m := _VALUE.match(line)):
             if m[1] in settings and (value := _value(settings[m[1]], m[2])) is not None:
-                overrides.setdefault((None, workspace), {})[m[1]] = value
+                overrides.setdefault(_scope(workspace), {})[m[1]] = value
                 if out:
                     commented.add(m[1])
     return overrides, commented

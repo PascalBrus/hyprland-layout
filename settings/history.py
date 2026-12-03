@@ -111,10 +111,18 @@ def changes(cat: Catalogue, before: str, after: str) -> str:
     said = [f"{s.label} {text_of(old[s.name])} → {text_of(m.value(s.name))}"
             for s in cat.settings if s.name in changed]
     scopes = sorted({scope for scope, _n in overrides}, key=lambda s: (s[0] or "", s[1] or ""))
-    said += [f"{s.label} on workspace {scope[1]}" for scope in scopes
+    said += [f"{s.label} on {_where(scope)}" for scope in scopes
              for s in cat.settings if (scope, s.name) in overrides]
     said += [f"{t.label} keys" for d in cat.dispatchers for t in d.targets if t.lua in targets]
     if not said:
         return "No setting changed"
     more = len(said) - SHOWN
     return ", ".join(said[:SHOWN]) + (f" and {more} more" if more > 0 else "")
+
+
+def _where(scope) -> str:
+    """The scope as a change names it: "workspace 2", "monitor BOE 0x0BCA"."""
+    monitor, workspace = scope
+    if monitor is None:
+        return f"workspace {workspace}"
+    return f"monitor {monitor}"  # #128: a Monitor workspace override names both

@@ -1,6 +1,6 @@
 from catalogue import load
 from model import Model
-from monitors import ALL, EVERY_MONITOR, INHERITED, Choice, Monitor, Shown, choices, known, shown
+from monitors import ALL, EVERY_MONITOR, INHERITED, Choice, Monitor, Shown, choices, known, overridden, shown
 
 # Trimmed from `hyprctl monitors all -j` on Hyprland 0.57.
 REPLY = [
@@ -93,3 +93,24 @@ def test_under_all_monitors_every_setting_shows_its_global_value_editable():
 
     assert shown(m, SETTINGS["left_rows"], None) == Shown("2", None, True)
     assert shown(m, SETTINGS["min_width"], None) == Shown("0.1", None, True)
+
+
+def test_the_settings_a_monitor_overrides_are_marked_and_no_others():
+    m = Model(CAT, {}, {(LAPTOP, None): {"left_rows": 1}, ("Other", None): {"right_rows": 0},
+                        (None, "3"): {"left_width": 0.3}})
+    m.set_override((LAPTOP, None), "fill_first", "right")
+
+    assert overridden(m, LAPTOP) == {"left_rows", "fill_first"}
+    assert overridden(m, None) == set()
+
+
+def test_back_to_all_monitors_clears_just_that_monitors_override():
+    m = Model(CAT, {"left_rows": 2}, {(LAPTOP, None): {"left_rows": 1}, ("Other", None): {"left_rows": 0},
+                                      (None, "3"): {"left_rows": 3}})
+
+    m.clear_override((LAPTOP, None), "left_rows")
+
+    assert shown(m, SETTINGS["left_rows"], LAPTOP) == Shown("2", INHERITED, True)
+    assert overridden(m, LAPTOP) == set()
+    assert m.overrides() == {("Other", None): {"left_rows": 0}, (None, "3"): {"left_rows": 3}}
+    assert m.changed_overrides() == {((LAPTOP, None), "left_rows")}

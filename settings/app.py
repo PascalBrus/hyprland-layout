@@ -379,6 +379,7 @@ class Window(Adw.ApplicationWindow):
         self.sections = {}  # group -> (expander, count label, dot label)
         self.rows = {}  # entry key -> (row, value label, dot label)
         self.badges = {}  # setting name or dispatcher readme -> its warning badge
+        self.monitor_marks = {}  # setting name -> its mark: the monitor viewed overrides it
         for group in self.cat.groups:
             expander = Adw.ExpanderRow(title=group, expanded=True, use_markup=False)
             count = Gtk.Label(css_classes=["dim-label"])
@@ -394,6 +395,12 @@ class Window(Adw.ApplicationWindow):
             dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], tooltip_text="Unsaved change")
             row.add_suffix(value)
             row.add_suffix(dot)
+            if isinstance(entry, catalogue.Setting) and entry.per_workspace:
+                mark = Gtk.Image(icon_name="video-display-symbolic", css_classes=["dim-label"], visible=False,
+                                 tooltip_text="Set on this monitor")
+                mark.update_property([Gtk.AccessibleProperty.LABEL], ["Set on this monitor"])
+                row.add_suffix(mark)
+                self.monitor_marks[entry.name] = mark
             badge = Gtk.Image(icon_name="dialog-warning-symbolic", css_classes=["warning-badge"], visible=False,
                               tooltip_text="Involved in a warning")
             badge.update_property([Gtk.AccessibleProperty.LABEL], ["Warning"])
@@ -497,10 +504,13 @@ class Window(Adw.ApplicationWindow):
         self.couldnt_button.set_visible(bool(self.couldnt))
         self.save_action.set_enabled(self.model.dirty or stale)
         self.discard_action.set_enabled(self.model.dirty)
+        marked = monitors.overridden(self.model, self.viewing.monitor)
         for entry in self.cat.settings:
             row, value, dot = self.rows[_key(entry)]
             value.set_label(monitors.shown(self.model, entry, self.viewing.monitor).text)
             dot.set_visible(entry.name in changed)
+            if entry.name in self.monitor_marks:
+                self.monitor_marks[entry.name].set_visible(entry.name in marked)
             lacks = entry.name in self.detected.missing  # greyed out in place, still searchable
             row.set_subtitle(NEEDS_NEWER if lacks else "")
             (row.add_css_class if lacks else row.remove_css_class)("dim-label")
@@ -518,6 +528,10 @@ class Window(Adw.ApplicationWindow):
             count.set_label(str(sum(row.get_visible() for row in rows)))
             count.set_visible(collapsed)
             dot.set_visible(collapsed and group in groups)
+        if getattr(self, "monitor_back", None) and isinstance(self.selected, catalogue.Setting):
+            s = monitors.shown(self.model, self.selected, self.viewing.monitor)
+            self.monitor_row.set_subtitle(s.source or "")
+            self.monitor_back.set_visible(s.source is None)
         if getattr(self, "reset_button", None) and isinstance(self.selected, catalogue.Setting):
             self.reset_button.set_visible(self.selected.name in self.model.changed_globals())
             if self.selected.per_workspace and hasattr(self, "workspace_widgets"):
@@ -643,6 +657,7 @@ class Window(Adw.ApplicationWindow):
         if self.recording:
             self.stop_recording()  # its button is about to go
         self.workspace_widgets = {}
+        self.monitor_back = None
         self.global_warnings = None
         self.workspace_warnings = {}  # Scope -> (its warning row, the box in it)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=18, margin_end=18,
@@ -661,7 +676,6 @@ class Window(Adw.ApplicationWindow):
                 box.append(Gtk.Label(label=f"Also set in {self.also_set[entry.name]}, overridden by Save", xalign=0,
                                      wrap=True, selectable=True, css_classes=["dim-label"]))
             if self.viewing.monitor is not None:
-                # Under a monitor: what applies there, read-only until editing per monitor comes (#127).
                 box.append(self._monitor_setting_group(entry))
             else:
                 box.append(self._setting_group(entry))
@@ -977,17 +991,31 @@ class Window(Adw.ApplicationWindow):
         return group
 
     def _monitor_setting_group(self, setting):
-        """Under a monitor: the value that applies there and where it comes from.
+        """Under a monitor: the control edits its Monitor override, ↺ removes it again; the
+        subtitle says where an inherited value comes from (kept current by refresh()).
 
         A global-only setting keeps its control, greyed out: it applies on every monitor.
         """
         self.reset_button = None
-        s = monitors.shown(self.model, setting, self.viewing.monitor)
+        self.monitor_back = None
+        monitor = self.viewing.monitor
+        s = monitors.shown(self.model, setting, monitor)
         group = Adw.PreferencesGroup()
         row = Adw.ActionRow(title=f"All workspaces on {self.viewing.short}", subtitle=s.source or "",
                             use_markup=False)
         if s.editable:
-            row.add_suffix(Gtk.Label(label=s.text, css_classes=["dim-label"]))
+            scope = (monitor, None)
+            back = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER, visible=s.source is None,
+                              tooltip_text=f"Back to {monitors.ALL}", css_classes=["flat"])
+            back.update_property([Gtk.AccessibleProperty.LABEL], [f"Back to {monitors.ALL}"])
+            back.connect("clicked", lambda *_: self.clear_override(scope, setting.name))
+            row.add_suffix(back)
+            # Shows what applies; the first change makes it the monitor's own value.
+            value, _source = self.model.applies(setting.name, monitor)
+            for widget in self._control(setting, value,
+                                        lambda v: self.change_override(scope, setting.name, v)):
+                row.add_suffix(widget)
+            self.monitor_row, self.monitor_back = row, back
         else:
             for widget in self._widgets(setting, self.model.value(setting.name), lambda _v: None):
                 widget.set_sensitive(False)
