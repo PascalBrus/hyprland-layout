@@ -21,6 +21,7 @@ error list.
 from pathlib import Path
 
 import errors
+from config_locate import write_in_place
 
 TIMEOUT = 3  # seconds to wait for configreloaded with autoreload on
 
@@ -58,11 +59,11 @@ class Saving:
         if self.history is not None and old is not None and old != text:
             self.history.keep(old)
         try:
-            _write(path, text)
+            write_in_place(path, text)
         except OSError:
             if old is not None:
                 try:
-                    _write(path, old)
+                    write_in_place(path, old)
                 except OSError:
                     pass
             raise
@@ -132,9 +133,3 @@ def outside_edit(disk: str | None, known: str | None, dirty: bool) -> str | None
     if disk is None or disk == known:
         return None
     return "ask" if dirty else "reload"
-
-
-def _write(path: Path, text: str) -> None:
-    # In place, never temp-and-rename: Hyprland watches this file (#98).
-    with open(path, "w") as f:
-        f.write(text)

@@ -181,7 +181,7 @@ def add_require(entry: Path, settings: Path, state: Path) -> Path:
     text = target.read_text()
     backup = _backup(target, text, state)
     tail = "" if text.endswith("\n") or not text else "\n"
-    _write_in_place(target, f"{text}{tail}\n{MARKER}\n{require_line(entry, settings)}\n")
+    write_in_place(target, f"{text}{tail}\n{MARKER}\n{require_line(entry, settings)}\n")
     return backup
 
 
@@ -200,8 +200,7 @@ def move_settings(entry: Path, old: Path, new: Path, require: Require | None, st
     text = Path(old).read_text() if Path(old).exists() else None
     if text is not None:
         Path(new).parent.mkdir(parents=True, exist_ok=True)
-        with open(new, "w") as f:
-            f.write(text)
+        write_in_place(Path(new), text)
     backup = None
     if require is not None and edit:
         backup = rewrite_require(require, line, state)
@@ -223,7 +222,7 @@ def rewrite_require(require: Require, line: str, state: Path) -> Path:
         raise ValueError(f"the require on {require.where} isn't written as require(\"…\")")
     lines[require.line - 1] = new
     backup = _backup(target, text, state)
-    _write_in_place(target, "".join(lines))
+    write_in_place(target, "".join(lines))
     return backup
 
 
@@ -247,7 +246,7 @@ def remove_require(require: Require, state: Path) -> Path:
         if start > 0 and not lines[start - 1].strip() and i == len(lines) - 1:
             start -= 1
     backup = _backup(target, text, state)
-    _write_in_place(target, "".join(lines[:start] + lines[i + 1:]))
+    write_in_place(target, "".join(lines[:start] + lines[i + 1:]))
     return backup
 
 
@@ -268,8 +267,15 @@ def _backup(target: Path, text: str, state: Path) -> Path:
     return backup
 
 
-def _write_in_place(path: Path, text: str):
-    with open(path, "r+") as f:
+def write_in_place(path: Path, text: str) -> None:
+    """Write `text` to `path` in place (the same inode), making it when it isn't there.
+
+    Never temp-and-rename: Hyprland watches the file it loaded, and a
+    symlink stays a symlink. Written before the old end is cut, so the file
+    is never empty in between.
+    """
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT, 0o644)
+    with open(fd, "w") as f:
         f.write(text)
         f.truncate()
 
