@@ -1,10 +1,11 @@
 """threecol-settings: the Settings app's window (GTK 4 and libadwaita).
 
-    python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows]
+    python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows] [--uninstall]
 
 The thin GTK layer over catalogue, model, controls, per_workspace, search,
-settings_file, resolve, lua_import, clashes, config_locate, errors, saving, history and detect. It isn't unit-tested; it is
-checked by running it.
+settings_file, resolve, lua_import, clashes, config_locate, errors, saving,
+history, detect and installer. It isn't unit-tested; it is checked by
+running it.
 """
 
 import argparse
@@ -39,11 +40,15 @@ from model import Model, text_of  # noqa: E402
 from per_workspace import rows as workspace_rows, scope_note  # noqa: E402
 from search import hits  # noqa: E402
 
-APP_ID = "io.github.PascalBrus.ThreecolSettings"
+APP_ID = installer.APP_ID
+HERE = Path(__file__).resolve().parent
 TITLE = "threecol settings"
 DOT = "●"
 AUTORELOAD_NOTE = "https://github.com/PascalBrus/hyprland-layout/blob/master/settings/README.md#autoreload-off"
 LOAD_STEP = "https://github.com/PascalBrus/hyprland-layout#install-with-hyprpm"
+UNINSTALL = "https://github.com/PascalBrus/hyprland-layout/blob/master/settings/README.md#uninstall"
+NOT_LOADED = ("threecol isn't loaded: changes are saved but take effect once it is."
+              f' Load it at start-up with <tt>hyprpm reload</tt>: <a href="{LOAD_STEP}">Install with hyprpm</a>')
 UPDATE = "hyprpm update"
 NEEDS_NEWER = "Needs a newer threecol"
 
@@ -120,6 +125,7 @@ class Window(Adw.ApplicationWindow):
         self.how = _confirmed(entry, how)
         self.state = config_locate.state_dir(os.environ)
         self.require = None  # the config_locate.Require that loads the Settings file, once checked
+        self.uninstalled = False  # by the plugin-gone offer: the window stays until closed
         self.consent = None  # (dialog, what each response does) while the consent dialog shows
         self.cat = catalogue.load()
         saved, saved_overrides, saved_binds, unreadable, first_start = {}, {}, {}, None, False
@@ -217,6 +223,13 @@ class Window(Adw.ApplicationWindow):
         check_again = Gio.SimpleAction.new("check-again", None)
         check_again.connect("activate", lambda *_: self.check_again())
         self.add_action(check_again)
+        about = Gio.SimpleAction.new("about", None)
+        about.connect("activate", lambda *_: self.show_about())
+        self.add_action(about)
+        # #120: the plugin-gone offer, the banner's button; on D-Bus for the live checks.
+        uninstall = Gio.SimpleAction.new("uninstall", None)
+        uninstall.connect("activate", lambda *_: self.ask_uninstall())
+        self.add_action(uninstall)
 
         self.title = Adw.WindowTitle(title=TITLE)
         header = Adw.HeaderBar(title_widget=self.title)
@@ -245,6 +258,7 @@ class Window(Adw.ApplicationWindow):
         menu.append("Restore earlier version…", "win.restore-version")
         menu.append("Move Settings file…", "win.move-settings")
         menu.append("Check threecol again", "win.check-again")
+        menu.append("About threecol settings", "win.about")
         self.errors_menu = Gio.Menu()  # "Hyprland config has errors", while it has
         menu.append_section(None, self.errors_menu)
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
@@ -253,11 +267,9 @@ class Window(Adw.ApplicationWindow):
         self.down_banner = Adw.Banner(title="Hyprland isn't running: changes are saved and take effect the next"
                                             " time it starts", button_label="Check again", use_markup=False)
         self.down_banner.connect("button-clicked", lambda *_: self.check_again())
-        self.plugin_banner = Adw.Banner(
-            title="threecol isn't loaded: changes are saved but take effect once it is."
-                  f' Load it at start-up with <tt>hyprpm reload</tt>: <a href="{LOAD_STEP}">Install with hyprpm</a>',
-            button_label="Check again", use_markup=True)
-        self.plugin_banner.connect("button-clicked", lambda *_: self.check_again())
+        self.plugin_banner = Adw.Banner(title=NOT_LOADED, button_label="Check again", use_markup=True)
+        self.plugin_banner.connect("button-clicked", lambda *_: self.ask_uninstall() if self.offer_uninstall()
+                                   else self.check_again())
         # The paths in use, always shown.
         self.where_label = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE, selectable=True,
                                      css_classes=["dim-label", "caption"], margin_start=12, margin_end=12,
@@ -1219,11 +1231,75 @@ class Window(Adw.ApplicationWindow):
     def show_detected(self):
         """The banners and the count by Save from what detection found."""
         self.down_banner.set_revealed(not self.detected.running)
-        self.plugin_banner.set_revealed(self.detected.running and not self.detected.loaded)
+        if self.uninstalled:
+            self.plugin_banner.set_title("The Settings app is uninstalled: close this window when you're done")
+            self.plugin_banner.set_button_label(None)
+            self.plugin_banner.set_revealed(True)
+        elif self.offer_uninstall():
+            self.plugin_banner.set_title("threecol isn't loaded, and <tt>hyprpm list</tt> doesn't name it: it looks"
+                                         f' removed. <a href="{UNINSTALL}">Uninstalling</a>')
+            self.plugin_banner.set_button_label("Uninstall the app…")
+            self.plugin_banner.set_revealed(True)
+        else:
+            self.plugin_banner.set_title(NOT_LOADED)
+            self.plugin_banner.set_button_label("Check again")
+            self.plugin_banner.set_revealed(self.detected.running and not self.detected.loaded)
         n = len(self.detected.missing)
         self.missing_count.set_label(f"{n} setting{'' if n == 1 else 's'} need{'s' if n == 1 else ''}"
                                      " a newer threecol")
         self.missing_count.set_visible(bool(n))
+
+    def offer_uninstall(self) -> bool:
+        """threecol is gone and this is the installed app: the banner offers to uninstall it (#96)."""
+        return self.detected.gone and not self.uninstalled and _installed_copy()
+
+    def ask_uninstall(self):
+        where = installer.Places(os.environ)
+        self.check_require()
+        body = ("threecol isn't loaded, and hyprpm list doesn't name it. Uninstalling removes the app from"
+                f" {where.share}, its command {where.command} and its menu entry. "
+                + installer.left_behind(self.path, self.require))
+        dialog = Adw.AlertDialog(heading="Uninstall the Settings app?", body=body)
+        dialog.add_response("cancel", "Not now")
+        dialog.add_response("uninstall", "Uninstall")
+        dialog.set_response_appearance("uninstall", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_close_response("cancel")
+        dialog.connect("response", lambda _d, choice: self.answer(choice))
+        self.consent = (dialog, {"uninstall": self.uninstall})
+        dialog.present(self)
+
+    def uninstall(self):
+        """Remove the installed app; then, if a require loads the Settings file, offer to remove it."""
+        try:
+            removed = installer.uninstall(installer.Places(os.environ))
+        except OSError as e:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't uninstall: {e.strerror or e}", timeout=0))
+            return
+        self.uninstalled = True
+        self.show_detected()
+        self.toasts.add_toast(Adw.Toast(title=f"Uninstalled: removed {len(removed)} files. Your Settings file stays",
+                                        timeout=0))
+        if self.require is None:
+            return
+
+        def removed_line(backup):
+            self.check_require()
+            self.toasts.add_toast(Adw.Toast(title=f"Removed the line; the old file is in {backup}"))
+        dialog, choices = remove_line_dialog(self.require, self.state, self.answer, removed_line,
+                                             lambda why: self.toasts.add_toast(Adw.Toast(title=why, timeout=0)))
+        line = f'require("{self.require.module}")'
+        choices["copy"] = lambda: self.copy(line)
+        self.consent = (dialog, choices)
+        dialog.present(self)
+
+    def show_about(self):
+        commit = installer.stamp(HERE)
+        Adw.AboutDialog(
+            application_name=TITLE, application_icon=APP_ID, developer_name="Pascal B.",
+            version=commit[:12] if commit else "not installed",
+            comments=(f"Installed from threecol commit {commit}" if commit
+                      else f"Running from {HERE}, not installed"),
+            website="https://github.com/PascalBrus/hyprland-layout", license_type=Gtk.License.BSD_3).present(self)
 
     def _needs_newer(self, setting):
         """The inspector's note for a setting the build lacks: the update command and Check again."""
@@ -1515,6 +1591,12 @@ class Window(Adw.ApplicationWindow):
         self.show_where()
         self.check_require()
         self.toasts.add_toast(Adw.Toast(title=f"Moved the Settings file to {new}"))
+
+
+def _installed_copy() -> bool:
+    """This app runs from the install installer.Places names, not from a clone."""
+    where = installer.Places(os.environ)
+    return installer.installed(where) and where.share.resolve() == HERE
 
 
 def consent_dialog(heading, body, act, act_label, answer):
