@@ -9,11 +9,13 @@ overrides, the combos per Bind target, and what is unsaved.
     m.mark_saved()             # after Save wrote m.values(), m.overrides() and m.binds()
     m.take(values, overrides, binds, unbind)  # start again from an import, as unsaved changes
 
-    m.add_workspace("name:web")              # the user's exact string
-    m.set_override("2", "left_rows", 0)      # ValueError if global only
-    m.override("2", "left_rows")             # 0, or None: follows global
-    m.clear_override("2", "left_rows")       # back to global
-    m.workspaces(), m.overrides(), m.changed_overrides()
+    ws = (None, "name:web")                  # a scope.Scope, or the plain (monitor, workspace) tuple
+    m.add_scope(ws)                          # the user's exact workspace string
+    m.set_override(ws, "left_rows", 0)       # ValueError if global only
+    m.override(ws, "left_rows")              # 0, or None: follows what is under it
+    m.clear_override(ws, "left_rows")        # back to what is under it
+    m.scopes(), m.overrides(), m.changed_overrides()
+    m.applies("left_rows", "<description>", "3")  # (value, the Scope it comes from, or None: global)
 
     move = m.add_combo(lua, "super + h")   # ComboError if it doesn't parse
     m.undo_move(move)                      # a Move: taken from another target
@@ -22,14 +24,20 @@ overrides, the combos per Bind target, and what is unsaved.
     m.combos(lua), m.binds(), m.keys_text(dispatcher), m.changed_targets()
     m.saved_combos(), m.label(lua), m.unbind()
 
+A Monitor workspace override's workspace is a positive number
+(numbered(workspace)), a new Workspace override's workspace holds no m[…]
+(a monitor's rule: pick the monitor instead), and only per-workspace
+settings take overrides, in any scope.
+
 A value differs from its saved one or it doesn't: changing a value back
-makes it clean again; the same goes for a Bind target's combos. A workspace
+makes it clean again; the same goes for a Bind target's combos. A scope
 stays listed until Save, even with no overrides left; Save drops it.
 """
 
 from catalogue import Catalogue, Dispatcher, valid
 from clashes import Move, take, undo
 from keys import DESCRIPTION, FIXED, SWITCHES, Bind, ComboError, parse
+from scope import MONITOR_WORKSPACE, WORKSPACE, Scope, layers, numbered
 
 # Fractions are kept to this many places, so 0.1 + 0.15 from a control
 # equals a typed 0.25.
@@ -43,7 +51,7 @@ class Model:
         self._saved = {name: _normal(s, saved.get(name, s.default)) for name, s in self._settings.items()}
         self._values = dict(self._saved)
         self._saved_overrides = {
-            ws: {name: _normal(self._settings[name], v) for name, v in opts.items()}
+            Scope(*ws): {name: _normal(self._settings[name], v) for name, v in opts.items()}
             for ws, opts in (saved_overrides or {}).items() if opts}
         self._overrides = {ws: dict(opts) for ws, opts in self._saved_overrides.items()}
         self._targets = {t.lua: (t, d) for d in cat.dispatchers for t in d.targets}
@@ -86,7 +94,7 @@ class Model:
             value = _normal(s, values.get(name, s.default))
             self._values[name] = value if valid(s, value) else s.default
         self._overrides = {
-            ws: {name: _normal(self._settings[name], v) for name, v in opts.items()}
+            Scope(*ws): {name: _normal(self._settings[name], v) for name, v in opts.items()}
             for ws, opts in overrides.items() if opts}
 
     def discard(self) -> None:
@@ -103,50 +111,61 @@ class Model:
         self._overrides = self.overrides()
         self._saved_overrides = self.overrides()
 
-    # ── per-workspace overrides ──
+    # ── overrides, by scope ──
 
-    def workspaces(self) -> list[str]:
+    def scopes(self) -> list[Scope]:
         return list(self._overrides)
 
-    def add_workspace(self, workspace: str) -> None:
-        if not workspace.strip():
-            raise ValueError("a workspace needs a name or number")
-        self._overrides.setdefault(workspace, {})
+    def add_scope(self, scope: Scope) -> None:
+        _check(scope, new=scope not in self._overrides)
+        self._overrides.setdefault(Scope(*scope), {})
 
-    def override(self, workspace: str, name: str):
-        return self._overrides.get(workspace, {}).get(name)
+    def override(self, scope: Scope, name: str):
+        return self._overrides.get(scope, {}).get(name)
 
-    def set_override(self, workspace: str, name: str, value) -> None:
+    def set_override(self, scope: Scope, name: str, value) -> None:
         setting = self._settings[name]
         if not setting.per_workspace:
             raise ValueError(f"{name} is global only")
+        _check(scope, new=scope not in self._overrides)
         value = _normal(setting, value)
         if not valid(setting, value):
             raise ValueError(f"{name}: {value!r} is not a value it can take")
-        self._overrides.setdefault(workspace, {})[name] = value
+        self._overrides.setdefault(Scope(*scope), {})[name] = value
 
-    def clear_override(self, workspace: str, name: str) -> None:
-        self._overrides.get(workspace, {}).pop(name, None)
+    def clear_override(self, scope: Scope, name: str) -> None:
+        self._overrides.get(scope, {}).pop(name, None)
+
+    def applies(self, name: str, monitor: str | None = None, workspace: str | None = None):
+        """What applies to the workspace on the monitor, and the scope it comes from (None: global).
+
+        The global value, then each of scope.layers(monitor, workspace), later winning.
+        """
+        found = self._values[name], None
+        for scope in layers(monitor, workspace):
+            if (value := self.override(scope, name)) is not None:
+                found = value, scope
+        return found
 
     def overrides(self) -> dict:
-        """Workspace -> its overrides, for the Settings file: no empty workspace."""
-        return {ws: dict(opts) for ws, opts in self._overrides.items() if opts}
+        """Scope -> its overrides, for the Settings file: no empty scope."""
+        return {scope: dict(opts) for scope, opts in self._overrides.items() if opts}
 
     # ── what is unsaved ──
 
     def changed_globals(self) -> set[str]:
         return {name for name, value in self._values.items() if value != self._saved[name]}
 
-    def changed_overrides(self) -> set[tuple[str, str]]:
+    def changed_overrides(self) -> set[tuple[Scope, str]]:
         out = set()
-        for ws in self._overrides.keys() | self._saved_overrides.keys():
-            now, saved = self._overrides.get(ws, {}), self._saved_overrides.get(ws, {})
-            out |= {(ws, name) for name in now.keys() | saved.keys() if now.get(name) != saved.get(name)}
+        for scope in self._overrides.keys() | self._saved_overrides.keys():
+            now, saved = self._overrides.get(scope, {}), self._saved_overrides.get(scope, {})
+            out |= {(scope, name) for name in now.keys() | saved.keys() if now.get(name) != saved.get(name)}
         return out
 
     def changed(self) -> set[str]:
-        """The settings with an unsaved change, globally or on a workspace."""
-        return self.changed_globals() | {name for _ws, name in self.changed_overrides()}
+        """The settings with an unsaved change, globally or in a scope."""
+        return self.changed_globals() | {name for _scope, name in self.changed_overrides()}
 
     def changed_groups(self) -> set[str]:
         return ({self._settings[name].group for name in self.changed()}
@@ -238,6 +257,31 @@ class Model:
             self._combos[lua] = combos
         else:
             self._combos.pop(lua, None)
+
+
+def _check(scope: Scope, new: bool = True) -> None:
+    """ValueError unless the scope can be written as a Hyprland workspace rule.
+
+    A new Workspace override can't hold an m[…] selector: that is a monitor's
+    rule, picked in the monitor selector. One a saved file already has stays.
+    """
+    scope = Scope(*scope)
+    monitor, workspace = scope
+    if scope.kind is None:
+        raise ValueError("an override needs a monitor or a workspace")
+    if monitor is not None and not monitor.strip():
+        raise ValueError("a monitor needs a description")
+    if scope.kind == MONITOR_WORKSPACE:
+        # Written as r[N-N] m[desc:…]: Hyprland can't combine name: with m[...].
+        if not numbered(workspace):
+            raise ValueError(f"a Monitor workspace override needs a numbered workspace, not {workspace!r}: "
+                             "Hyprland can't match a named workspace on one monitor. "
+                             "Give it a Workspace override under All monitors instead")
+    elif scope.kind == WORKSPACE and not workspace.strip():
+        raise ValueError("a workspace needs a name or number")
+    elif scope.kind == WORKSPACE and new and "m[" in workspace:
+        raise ValueError(f"a Workspace override can't hold a monitor rule like {workspace!r}: "
+                         "pick the monitor in the monitor selector at the left of the header bar instead")
 
 
 def _normal(setting, value):

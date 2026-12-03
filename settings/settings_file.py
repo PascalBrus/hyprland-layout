@@ -3,7 +3,7 @@
     lua = write(cat, values, overrides, binds, always)  # values: setting name -> value
     lua = write(cat, values, binds=binds, keep_bound={"SUPER + J"})  # no unbind
     values = read(cat, lua)              # the settings the file sets
-    overrides = read_overrides(cat, lua) # workspace -> {setting name -> value}
+    overrides = read_overrides(cat, lua) # Scope -> {setting name -> value}
     binds = read_binds(cat, lua)         # Bind target Lua -> [Bind]
     keys = read_unbinds(lua)             # the keys import found, unbound in the user's spelling
     keys = read_unbound(lua)             # every key it unbinds when Hyprland loads it
@@ -19,13 +19,19 @@ the file. It runs only once threecol is loaded (GUARD): Hyprland 0.57.2's
 hl.config doesn't raise on a plugin.threecol key it doesn't know, it lists
 "unknown config key" in its config errors and goes on (checked live), and
 Hyprland runs the config once before it loads plugins. Then one
-hl.workspace_rule per workspace with overrides: the user's exact workspace
-string and layout_opts, nothing else, so Hyprland merges it field by field
-with the user's own rule for that string. A setting the running threecol
+hl.workspace_rule per Workspace override, scope (None, workspace): the
+user's exact workspace string and layout_opts, nothing else, so Hyprland merges it field by field
+with the user's own rule for that string. Then one per Monitor override,
+scope (description, None), as workspace "m[desc:<description>]", sorted by
+description so the file doesn't churn. Then one per Monitor workspace
+override, scope (description, N), as workspace "r[N-N] m[desc:<description>]",
+sorted by description then workspace number. Hyprland merges every matching
+rule in config order, so the later, stronger scope wins (ADR 0002). Rules hold
+layout_opts only, never monitor or layout. A setting the running threecol
 build lacks (`missing`, #101) is written, globally and in layout_opts, as a
 NEEDS_NEWER comment line holding its value, which read() and
 read_overrides() read back: Hyprland would list an unknown key as a config
-error on every reload. A workspace with no overrides is
+error on every reload. A scope with no overrides is
 left out. Then the binds: each combo as hl.unbind(key) and then
 hl.bind(key, <target Lua>, opts), so it replaces any earlier bind on that
 key, in Catalogue order and outside the pcall: they are Hyprland's own
@@ -44,6 +50,7 @@ import re
 
 from catalogue import Catalogue, valid
 from keys import DESCRIPTION, FIXED, SWITCHES, Bind, ComboError, key_string, parse
+from scope import MONITOR, MONITOR_WORKSPACE, WORKSPACE, Scope, parse as parse_selector
 
 HEADER = "-- Written by threecol-settings; edits here are overwritten on Save."
 
@@ -169,16 +176,33 @@ def _write_config(cat: Catalogue, values: dict, overrides: dict | None, always, 
     ])
 
 
+def _scope(selector: str) -> Scope:
+    """The scope a rule's workspace string writes; any other m[…] rule a saved file
+    has is kept as the Workspace override it was saved as."""
+    return parse_selector(selector) or Scope(None, selector)
+
+
+def _in_file_order(overrides: dict) -> list[Scope]:
+    """The scopes, weakest first: Workspace overrides as listed, then Monitor overrides by description,
+    then Monitor workspace overrides by description and workspace number."""
+    scopes = [Scope(*s) for s in overrides]
+    workspace = [s for s in scopes if s.kind == WORKSPACE]
+    monitor = sorted((s for s in scopes if s.kind == MONITOR), key=lambda s: s.monitor)
+    both = sorted((s for s in scopes if s.kind == MONITOR_WORKSPACE), key=lambda s: (s.monitor, int(s.workspace)))
+    return workspace + monitor + both
+
+
 def _workspace_rules(cat: Catalogue, overrides: dict, missing: set) -> list[str]:
     lines = []
-    for workspace, opts in overrides.items():
+    for scope in _in_file_order(overrides):
+        opts = overrides[scope]
         keys = [s.name for s in cat.settings if s.name in opts]
         if not keys:
             continue
         lines += [
             "",
             "hl.workspace_rule({",
-            _INDENT + f"workspace = {_lua_string(workspace)},",
+            _INDENT + f"workspace = {_lua_string(scope.selector)},",
             _INDENT + "layout_opts = {",
             *(_INDENT * 2 + _setting_line(name, name, opts[name], missing) for name in keys),
             _INDENT + "},",
@@ -294,7 +318,7 @@ def _read_overrides(cat: Catalogue, text: str) -> tuple[dict, set]:
             in_opts = False
         elif in_opts and (m := _VALUE.match(line)):
             if m[1] in settings and (value := _value(settings[m[1]], m[2])) is not None:
-                overrides.setdefault(workspace, {})[m[1]] = value
+                overrides.setdefault(_scope(workspace), {})[m[1]] = value
                 if out:
                     commented.add(m[1])
     return overrides, commented

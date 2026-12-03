@@ -21,6 +21,7 @@ from pathlib import Path
 import settings_file
 from catalogue import Catalogue
 from model import Model, text_of
+from scope import MONITOR, WORKSPACE, Scope
 
 KEEP = 10
 SHOWN = 3  # changes named in a summary; the rest are counted
@@ -110,10 +111,22 @@ def changes(cat: Catalogue, before: str, after: str) -> str:
     changed, overrides, targets = m.changed_globals(), m.changed_overrides(), m.changed_targets()
     said = [f"{s.label} {text_of(old[s.name])} → {text_of(m.value(s.name))}"
             for s in cat.settings if s.name in changed]
-    said += [f"{s.label} on workspace {ws}" for ws in dict.fromkeys(w for w, _n in sorted(overrides))
-             for s in cat.settings if (ws, s.name) in overrides]
+    scopes = sorted({scope for scope, _n in overrides}, key=lambda s: (s[0] or "", s[1] or ""))
+    said += [f"{s.label} on {_where(scope)}" for scope in scopes
+             for s in cat.settings if (scope, s.name) in overrides]
     said += [f"{t.label} keys" for d in cat.dispatchers for t in d.targets if t.lua in targets]
     if not said:
         return "No setting changed"
     more = len(said) - SHOWN
     return ", ".join(said[:SHOWN]) + (f" and {more} more" if more > 0 else "")
+
+
+def _where(scope) -> str:
+    """The scope as a change names it: "workspace 2", "monitor BOE 0x0BCA",
+    "workspace 2 on monitor BOE 0x0BCA"."""
+    scope = Scope(*scope)
+    if scope.kind == WORKSPACE:
+        return f"workspace {scope.workspace}"
+    if scope.kind == MONITOR:
+        return f"monitor {scope.monitor}"
+    return f"workspace {scope.workspace} on monitor {scope.monitor}"

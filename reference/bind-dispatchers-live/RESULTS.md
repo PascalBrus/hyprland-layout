@@ -335,3 +335,24 @@ Also rerun, all PASS: `live98.py` 2/2, `live114.py` 5/5, `live113.py` 7/7, `live
 | `live120.py no_offer_with_hyprland_down` | New (review S3): the installed app started with no Hyprland to reach, a `hyprpm` that lists nothing: the Hyprland-down banner, no plugin-gone offer | PASS |
 
 Also rerun, all PASS: `live113.py` 8/8, `live114.py` 5/5, `live115.py` 7/7, `live116.py` 5/5, `live120.py` 5/5, `live98.py` 2/2.
+
+## #127: saving a Monitor override (2026-12-03)
+
+- Hyprland 0.57.2, nested instance on the outer workspace 9, the main checkout's `build/threecol.so` of 2026-12-02 (#124 changes no plugin code). `live124.py all`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `live124.py description` | `hyprctl monitors all -j`: `WAYLAND-1` and the headless `TEST-1` both have an empty description, so no `desc:` tells them apart | PASS (fallback below) |
+| `live124.py wins` | Fallback: the app's Settings file for a Monitor override on "TEST-1", its `m[desc:TEST-1]` swapped for `m[TEST-1]`. Workspace 9 with three windows: 0.30 / 0.40 / 0.30 on `WAYLAND-1` (its Workspace override); moved to `TEST-1`, 0.15 / 0.70 / 0.15 right after the move and after a window opened and closed there (the Monitor override wins); moved back, 0.30 / 0.40 / 0.30 | PASS |
+| `live124.py verbatim` | The app's Settings file unchanged, with `m[desc:Nobody 0xNONE]`: no config error, and workspace 9 on `TEST-1` keeps its Workspace override | PASS |
+
+## #128: saving a Monitor workspace override (2026-12-03)
+
+- Hyprland 0.57.2, nested instance on the outer workspace 9, the main checkout's `build/threecol.so` of 2026-12-02 (#124 changes no plugin code). `live124.py all`.
+- Same fallback as #127: both outputs have an empty description, so the app's `m[desc:TEST-1]` and `r[9-9] m[desc:TEST-1]` are swapped for `m[TEST-1]` and `r[9-9] m[TEST-1]`. Matching a real description was not checked live.
+
+| Check | Seen | Result |
+|---|---|---|
+| `live124.py rows_follow` | Workspace 9 with four windows, Workspace override 0.30 sides, Monitor override 0.15 sides on `TEST-1`, Monitor workspace override 0.20 sides with `left_rows = 2`, `right_rows = 1` for workspace 9 on `TEST-1`. On `WAYLAND-1`: 0.30 / 0.40 / 0.30, Rows 1 / 1 / 2 (global Row limits). Moved to `TEST-1`: 0.20 / 0.60 / 0.20, Rows 2 / 1 / 1, none floating, right after the move and after a window opened and closed there (the Monitor workspace override beats the Monitor override). Moved back: 0.30 / 0.40 / 0.30, Rows 1 / 1 / 2 | PASS |
+| `live124.py reset` | `resize wider` on `WAYLAND-1`, moved to `TEST-1`: the Kept sizes still win there; `reset` gives 0.20 / 0.60 / 0.20 | PASS |
+| `live124.py description`, `wins`, `verbatim` | As in #127 | PASS |

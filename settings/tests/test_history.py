@@ -73,9 +73,23 @@ def test_a_change_says_the_setting_with_its_old_and_new_value():
 
 def test_a_workspace_override_and_keys_are_named():
     before = lua()
-    after = lua(overrides={"2": {"left_rows": 1}}, binds={FOCUS_LEFT: [Bind("SUPER + H", {})]})
+    after = lua(overrides={(None, "2"): {"left_rows": 1}}, binds={FOCUS_LEFT: [Bind("SUPER + H", {})]})
 
     assert changes(CAT, before, after) == "Left Row limit on workspace 2, Focus left keys"
+
+
+def test_a_monitor_override_is_named_by_the_monitor():
+    before = lua(overrides={("BOE 0x0BCA", None): {"left_rows": 1}})
+    after = lua(overrides={("BOE 0x0BCA", None): {"left_rows": 2}})
+
+    assert changes(CAT, before, after) == "Left Row limit on monitor BOE 0x0BCA"
+
+
+def test_a_monitor_workspace_override_is_named_by_the_workspace_and_the_monitor():
+    before = lua(overrides={("BOE 0x0BCA", "3"): {"left_rows": 1}})
+    after = lua(overrides={("BOE 0x0BCA", "3"): {"left_rows": 2}})
+
+    assert changes(CAT, before, after) == "Left Row limit on workspace 3 on monitor BOE 0x0BCA"
 
 
 def test_more_than_three_changes_are_counted():
@@ -91,14 +105,14 @@ def test_a_save_that_changed_no_setting():
 
 def test_a_restored_version_comes_in_as_unsaved_changes(tmp_path):
     history = History(tmp_path)
-    history.keep(lua({"left_width": 0.3}, {"2": {"left_rows": 1}}, {FOCUS_LEFT: [Bind("SUPER + H", {})]}))
+    history.keep(lua({"left_width": 0.3}, {(None, "2"): {"left_rows": 1}}, {FOCUS_LEFT: [Bind("SUPER + H", {})]}))
     m = Model(CAT, *parsed(CAT, lua({"left_width": 0.4})))  # the file now
 
     m.take(*parsed(CAT, history.versions()[0].text))
 
     assert m.dirty
     assert m.value("left_width") == 0.3
-    assert m.override("2", "left_rows") == 1
+    assert m.override((None, "2"), "left_rows") == 1
     assert [b.combo for b in m.combos(FOCUS_LEFT)] == ["SUPER + H"]
     assert m.changed_globals() == {"left_width"}
 

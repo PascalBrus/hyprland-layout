@@ -2,7 +2,7 @@
 
     python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows] [--uninstall]
 
-The thin GTK layer over catalogue, model, controls, per_workspace, search,
+The thin GTK layer over catalogue, model, controls, per_workspace, monitors, search,
 settings_file, resolve, lua_import, clashes, config_locate, errors, saving,
 history, detect and installer. It isn't unit-tested; it is checked by
 running it.
@@ -27,6 +27,7 @@ import history  # noqa: E402
 import hypr  # noqa: E402
 import installer  # noqa: E402
 import lua_import  # noqa: E402
+import monitors  # noqa: E402
 import resolve  # noqa: E402
 import saving  # noqa: E402
 import settings_file  # noqa: E402
@@ -37,6 +38,7 @@ from gif_view import gif_view  # noqa: E402
 from keys import CANCEL, DESCRIPTION, FIXED, SWITCHES, ComboError, clicked, recorded  # noqa: E402
 from model import Model, text_of  # noqa: E402
 from per_workspace import rows as workspace_rows, scope_note  # noqa: E402
+from scope import workspace_title  # noqa: E402
 from search import hits  # noqa: E402
 
 APP_ID = installer.APP_ID
@@ -166,6 +168,10 @@ class Window(Adw.ApplicationWindow):
         self.settings = {s.name: s for s in self.cat.settings}
         self.entries = {**self.settings, **{d.readme: d for d in self.cat.dispatchers}}
         self.selected = self.entries.get(select, self.cat.settings[0])
+        # The monitor selector: its choices, and the one being viewed (None: All monitors).
+        self.found_monitors = hypr.monitors()
+        self.monitor_choices = monitors.choices(self.found_monitors, self.model)
+        self.viewing = self.monitor_choices[0]
         self.expanded = {group: True for group in self.cat.groups}  # for the session
         self.searching = False
         self.key_mode = "type"  # the Keys group's Record / Type switch, for the session
@@ -228,6 +234,19 @@ class Window(Adw.ApplicationWindow):
         uninstall = Gio.SimpleAction.new("uninstall", None)
         uninstall.connect("activate", lambda *_: self.ask_uninstall())
         self.add_action(uninstall)
+        # #126: the state of the monitor selector's radio items: a description,
+        # "" for All monitors.
+        self.view_action = Gio.SimpleAction.new_stateful("view-monitor", GLib.VariantType.new("s"),
+                                                         GLib.Variant("s", ""))
+        self.view_action.connect("change-state", lambda _a, to: self.view_monitor(to.get_string() or None))
+        self.add_action(self.view_action)
+        unavailable = Gio.SimpleAction.new("monitor-unavailable", None)
+        unavailable.set_enabled(False)  # greys out the monitors that can't be picked
+        self.add_action(unavailable)
+        # #129: the selector's Add a monitor… asks for a description.
+        add_monitor = Gio.SimpleAction.new("add-monitor", None)
+        add_monitor.connect("activate", lambda *_: self.ask_monitor())
+        self.add_action(add_monitor)
 
         self.title = Adw.WindowTitle(title=TITLE)
         header = Adw.HeaderBar(title_widget=self.title)
@@ -240,6 +259,10 @@ class Window(Adw.ApplicationWindow):
         self.missing_count = Gtk.Label(css_classes=["dim-label"], visible=False,
                                        tooltip_text=f"Your threecol build lacks them: {UPDATE}, then Check again")
         header.pack_end(self.missing_count)
+        self.monitor_button = Gtk.MenuButton(label=monitors.ALL, always_show_arrow=True,
+                                             menu_model=self._monitor_menu(),
+                                             tooltip_text="Which monitor's settings you're looking at")
+        header.pack_start(self.monitor_button)
         preview = Gtk.Button(label="Settings file", tooltip_text="What Save would write")
         preview.connect("clicked", lambda *_: self.show_file())
         header.pack_start(preview)
@@ -362,6 +385,7 @@ class Window(Adw.ApplicationWindow):
         self.sections = {}  # group -> (expander, count label, dot label)
         self.rows = {}  # entry key -> (row, value label, dot label)
         self.badges = {}  # setting name or dispatcher readme -> its warning badge
+        self.monitor_marks = {}  # setting name -> its mark: the monitor viewed overrides it
         for group in self.cat.groups:
             expander = Adw.ExpanderRow(title=group, expanded=True, use_markup=False)
             count = Gtk.Label(css_classes=["dim-label"])
@@ -377,6 +401,12 @@ class Window(Adw.ApplicationWindow):
             dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], tooltip_text="Unsaved change")
             row.add_suffix(value)
             row.add_suffix(dot)
+            if isinstance(entry, catalogue.Setting) and entry.per_workspace:
+                mark = Gtk.Image(icon_name="video-display-symbolic", css_classes=["dim-label"], visible=False,
+                                 tooltip_text="Set on this monitor")
+                mark.update_property([Gtk.AccessibleProperty.LABEL], ["Set on this monitor"])
+                row.add_suffix(mark)
+                self.monitor_marks[entry.name] = mark
             badge = Gtk.Image(icon_name="dialog-warning-symbolic", css_classes=["warning-badge"], visible=False,
                               tooltip_text="Involved in a warning")
             badge.update_property([Gtk.AccessibleProperty.LABEL], ["Warning"])
@@ -396,6 +426,7 @@ class Window(Adw.ApplicationWindow):
         # A tall inspector would otherwise get its minimum height, and the GIF,
         # which may shrink, would give up the difference.
         right.get_child().set_vscroll_policy(Gtk.ScrollablePolicy.NATURAL)
+        self.inspector_scroll = right
         paned = Gtk.Paned(start_child=left, end_child=right, position=430, shrink_start_child=False,
                           shrink_end_child=False)
         return paned
@@ -426,9 +457,99 @@ class Window(Adw.ApplicationWindow):
         self.selected = entry
         self.show_inspector()
 
+    # ── the monitor selector ─────────────────────────────────────────────
+
+    def _monitor_menu(self):
+        menu = Gio.Menu()
+        for c in self.monitor_choices:
+            label = c.label.replace("_", "__")  # a menu label's _ marks a mnemonic
+            if c.why_not:
+                menu.append(f"{label} ({c.why_not})", "win.monitor-unavailable")
+            else:
+                item = Gio.MenuItem.new(label, None)
+                item.set_action_and_target_value("win.view-monitor", GLib.Variant("s", c.monitor or ""))
+                menu.append_item(item)
+        add = Gio.Menu()
+        add.append("Add a monitor…", "win.add-monitor")
+        menu.append_section(None, add)
+        return menu
+
+    def update_monitor_choices(self):
+        """The selector's choices again, now that the model's monitors may have changed (Save, Discard,
+        a monitor added); back to All monitors if the one viewed has left. False if it has."""
+        now = monitors.choices(self.found_monitors, self.model)
+        if now != self.monitor_choices:
+            self.monitor_choices = now
+            self.monitor_button.set_menu_model(self._monitor_menu())
+        viewing = next((c for c in now if c.monitor == self.viewing.monitor and not c.why_not), None)
+        if viewing is None:
+            self.view_monitor(None)
+            return False
+        self.viewing = viewing
+        return True
+
+    def ask_monitor(self):
+        """Add a monitor…: a description typed by hand, refused with the reason while it can't be used."""
+        entry = Gtk.Entry(placeholder_text="Description, as hyprctl monitors all shows it", activates_default=True)
+        dialog = Adw.AlertDialog(heading="Add a monitor",
+                                 body="Its overrides match the monitor whose description starts with this,"
+                                      " connected or not.",
+                                 extra_child=entry)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("add", "Add")
+        dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("add")
+        dialog.set_close_response("cancel")
+        dialog.set_response_enabled("add", False)
+        body = dialog.get_body()
+
+        def check(*_):
+            try:
+                monitors.typed(entry.get_text())
+            except ValueError as e:
+                dialog.set_body(body if not entry.get_text().strip() else f"{e}.")
+                dialog.set_response_enabled("add", False)
+                return
+            dialog.set_body(body)
+            dialog.set_response_enabled("add", True)
+        entry.connect("changed", check)
+        dialog.connect("response", lambda _d, choice: choice == "add" and self.add_monitor(entry.get_text()))
+        dialog.present(self)
+
+    def add_monitor(self, text):
+        """A monitor by its typed description: listed (not connected, unless Hyprland knows it) and viewed."""
+        try:
+            description = monitors.typed(text)
+        except ValueError as e:
+            self.toasts.add_toast(Adw.Toast(title=str(e), use_markup=False))
+            return
+        if not any(c.monitor == description for c in self.monitor_choices):
+            self.model.add_scope((description, None))  # empty until set; Save drops it again
+            self.update_monitor_choices()
+        self.view_monitor(description)
+
+    def view_monitor(self, monitor):
+        """Look at `monitor`'s settings (a description; None: All monitors), keeping the selection,
+        search and both lists' scroll."""
+        choice = next((c for c in self.monitor_choices if c.monitor == monitor and not c.why_not), None)
+        if choice is None:
+            return
+        self.end_move()
+        self.view_action.set_state(GLib.Variant("s", monitor or ""))
+        self.viewing = choice
+        self.monitor_button.set_label(choice.short)
+        scroll = self.inspector_scroll.get_vadjustment()
+        at = scroll.get_value()
+        self.show_inspector()
+        self.refresh()
+        # The rebuilt inspector has its height once laid out.
+        GLib.idle_add(lambda: scroll.set_value(at) and False)
+
     # ── state shown everywhere ───────────────────────────────────────────
 
     def refresh(self):
+        if not self.update_monitor_choices():
+            return  # view_monitor(None) refreshed
         changed = self.model.changed()
         # With nothing unsaved, Save may still write another file: a bind in the
         # user's files came or went, so a key is now kept or left to theirs.
@@ -442,14 +563,19 @@ class Window(Adw.ApplicationWindow):
                                 else "Saved; your binds changed, Save updates the file" if stale and not build
                                 else "Saved; your threecol build changed, Save updates the file" if stale
                                 else "Saved, not applied yet" if self.saving.unapplied else "Saved")
+        self.title.set_title(TITLE if self.viewing.monitor is None else f"{TITLE} on {self.viewing.short}")
+        self.title.set_tooltip_text(self.viewing.label)
         self.couldnt_button.set_label(f"Couldn't import ({len(self.couldnt)})")
         self.couldnt_button.set_visible(bool(self.couldnt))
         self.save_action.set_enabled(self.model.dirty or stale)
         self.discard_action.set_enabled(self.model.dirty)
+        marked = monitors.overridden(self.model, self.viewing.monitor)
         for entry in self.cat.settings:
             row, value, dot = self.rows[_key(entry)]
-            value.set_label(self.model.text(entry.name))
+            value.set_label(monitors.shown(self.model, entry, self.viewing.monitor).text)
             dot.set_visible(entry.name in changed)
+            if entry.name in self.monitor_marks:
+                self.monitor_marks[entry.name].set_visible(entry.name in marked)
             lacks = entry.name in self.detected.missing  # greyed out in place, still searchable
             row.set_subtitle(NEEDS_NEWER if lacks else "")
             (row.add_css_class if lacks else row.remove_css_class)("dim-label")
@@ -467,14 +593,19 @@ class Window(Adw.ApplicationWindow):
             count.set_label(str(sum(row.get_visible() for row in rows)))
             count.set_visible(collapsed)
             dot.set_visible(collapsed and group in groups)
-        if hasattr(self, "reset_button") and isinstance(self.selected, catalogue.Setting):
+        if getattr(self, "monitor_back", None) and isinstance(self.selected, catalogue.Setting):
+            s = monitors.shown(self.model, self.selected, self.viewing.monitor)
+            self.monitor_row.set_subtitle(s.source or "")
+            self.monitor_back.set_visible(s.source is None)
+        if getattr(self, "reset_button", None) and isinstance(self.selected, catalogue.Setting):
             self.reset_button.set_visible(self.selected.name in self.model.changed_globals())
-            if self.selected.per_workspace and hasattr(self, "workspace_widgets"):
-                for r in workspace_rows(self.model, self.selected, self.layouts):
-                    if r.workspace in self.workspace_widgets:
-                        text, dot = self.workspace_widgets[r.workspace]
-                        text.set_label(r.text)
-                        dot.set_visible(r.dirty)
+        if isinstance(self.selected, catalogue.Setting) and self.selected.per_workspace:
+            for r in workspace_rows(self.model, self.selected, self.layouts, self.viewing.monitor):
+                if r.scope in getattr(self, "workspace_widgets", {}):
+                    text, dot, row, note = self.workspace_widgets[r.scope]
+                    text.set_label(r.text)
+                    dot.set_visible(r.dirty)
+                    row.set_subtitle(_joined(r.source, note))
 
     # ── key clashes ──────────────────────────────────────────────────────
 
@@ -530,14 +661,20 @@ class Window(Adw.ApplicationWindow):
         self.warning_count.set_label(f"{count} warning{'' if count == 1 else 's'}")
         self.warning_count.set_visible(bool(count))
         setting = self.selected
-        if not isinstance(setting, catalogue.Setting) or getattr(self, "global_warnings", None) is None:
+        if not isinstance(setting, catalogue.Setting) or getattr(self, "control_warnings", None) is None:
             return
-        # A workspace's own warnings go on its row. A global-only setting has
-        # no rows, so it shows them under its control.
-        self._fill_warnings(self.global_warnings, setting, [
-            w for w in found if setting.name in w.settings and (w.workspace is None or not setting.per_workspace)])
-        for ws, (row, box) in self.workspace_warnings.items():
-            mine = [w for w in found if w.workspace == ws and setting.name in w.settings]
+        # A warning goes on the control of the scope it belongs to: the global
+        # control, or under a monitor its Monitor override's, or a workspace's
+        # row. A global-only setting has no rows, so it shows them under its control.
+        monitor = self.viewing.monitor
+        if monitor is None:
+            here = [w for w in found if w.scope is None or not setting.per_workspace]
+        else:
+            here = [w for w in found if w.scope == (monitor, None)
+                    or not setting.per_workspace and w.scope is not None and w.scope[0] == monitor]
+        self._fill_warnings(self.control_warnings, setting, [w for w in here if setting.name in w.settings])
+        for scope, (row, box) in self.workspace_warnings.items():
+            mine = [w for w in found if w.scope == scope and setting.name in w.settings]
             self._fill_warnings(box, setting, mine)
             row.set_visible(bool(mine))
 
@@ -558,7 +695,8 @@ class Window(Adw.ApplicationWindow):
         top = Gtk.Box(spacing=8)
         top.append(Gtk.Image(icon_name="dialog-warning-symbolic", css_classes=["warning-badge"],
                              valign=Gtk.Align.START))
-        top.append(Gtk.Label(label=resolve.describe(w, labels), xalign=0, wrap=True, hexpand=True))
+        names = {c.monitor: c.short for c in self.monitor_choices if c.monitor is not None}
+        top.append(Gtk.Label(label=resolve.describe(w, labels, names), xalign=0, wrap=True, hexpand=True))
         card.append(top)
         actions = Gtk.Box(spacing=6)
         for other in w.settings:
@@ -592,8 +730,9 @@ class Window(Adw.ApplicationWindow):
         if self.recording:
             self.stop_recording()  # its button is about to go
         self.workspace_widgets = {}
-        self.global_warnings = None
-        self.workspace_warnings = {}  # workspace -> (its warning row, the box in it)
+        self.monitor_back = None
+        self.control_warnings = None
+        self.workspace_warnings = {}  # Scope -> (its warning row, the box in it)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=18, margin_end=18,
                       margin_top=18, margin_bottom=18)
         box.append(gif_view(entry.gif, entry.label))
@@ -609,23 +748,29 @@ class Window(Adw.ApplicationWindow):
             if entry.name in self.also_set:
                 box.append(Gtk.Label(label=f"Also set in {self.also_set[entry.name]}, overridden by Save", xalign=0,
                                      wrap=True, selectable=True, css_classes=["dim-label"]))
-            box.append(self._setting_group(entry))
-            self.global_warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
-                                           css_classes=["card"], visible=False)
-            box.append(self.global_warnings)
+            under_monitor = self.viewing.monitor is not None
+            box.append(self._monitor_setting_group(entry) if under_monitor else self._setting_group(entry))
+            self.control_warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                            css_classes=["card"], visible=False)
+            box.append(self.control_warnings)
             if entry.per_workspace:
                 box.append(self._workspace_group(entry))
                 box.get_last_child().set_sensitive(not lacks)  # its rows' buttons and Add a workspace too
-            else:
+            elif not under_monitor:  # under a monitor, the control's subtitle says it already
                 box.append(Gtk.Label(label=scope_note(entry), xalign=0, wrap=True, css_classes=["dim-label"]))
             if dispatchers := catalogue.switched(self.cat, entry.name):
                 box.append(self._dispatchers_group(dispatchers))
         else:
             box.append(Gtk.Label(label=entry.readme, xalign=0, selectable=True,
                                  css_classes=["dim-label", "monospace"]))
+            under_monitor = self.viewing.monitor is not None
+            if under_monitor:
+                box.append(Gtk.Label(label=monitors.BINDS_EVERY_MONITOR, xalign=0, wrap=True,
+                                     css_classes=["dim-label"]))
             if switches := catalogue.switches(self.cat, entry):
-                box.append(self._switches_group(switches))
+                box.append(self._switches_group(switches))  # its links still open the switches
             box.append(self._keys_group(entry))
+            box.get_last_child().set_sensitive(not under_monitor)
         self.inspector.set_child(box)
         self.refresh_warnings()
 
@@ -657,6 +802,7 @@ class Window(Adw.ApplicationWindow):
                                 else setting.name, use_markup=False)
             for widget in self._control(setting, self.model.value(setting.name),
                                         lambda v, name=setting.name: self.change(name, v)):
+                widget.set_sensitive(widget.get_sensitive() and self.viewing.monitor is None)  # global only
                 row.add_suffix(widget)
             row.add_suffix(self._link(setting.label, setting.name))
             group.add(row)
@@ -915,46 +1061,98 @@ class Window(Adw.ApplicationWindow):
         self.refresh()
         return group
 
+    def _monitor_setting_group(self, setting):
+        """Under a monitor: the control edits its Monitor override, ↺ removes it again; the
+        subtitle says where an inherited value comes from (kept current by refresh()).
+
+        A global-only setting keeps its control, greyed out: it applies on every monitor.
+        """
+        self.reset_button = None
+        self.monitor_back = None
+        monitor = self.viewing.monitor
+        s = monitors.shown(self.model, setting, monitor)
+        group = Adw.PreferencesGroup()
+        row = Adw.ActionRow(title=f"All workspaces on {self.viewing.short}", subtitle=s.source or "",
+                            use_markup=False)
+        if s.editable:
+            scope = (monitor, None)
+            back = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER, visible=s.source is None,
+                              tooltip_text=f"Back to {monitors.ALL}", css_classes=["flat"])
+            back.update_property([Gtk.AccessibleProperty.LABEL], [f"Back to {monitors.ALL}"])
+            back.connect("clicked", lambda *_: self.clear_override(scope, setting.name))
+            row.add_suffix(back)
+            # Shows what applies; the first change makes it the monitor's own value.
+            value, _source = self.model.applies(setting.name, monitor)
+            for widget in self._control(setting, value,
+                                        lambda v: self.change_override(scope, setting.name, v)):
+                row.add_suffix(widget)
+            self.monitor_row, self.monitor_back = row, back
+        else:
+            for widget in self._widgets(setting, self.model.value(setting.name), lambda _v: None):
+                widget.set_sensitive(False)
+                row.add_suffix(widget)
+        group.add(row)
+        return group
+
     def _workspace_group(self, setting):
-        """The Per workspace list: a row per workspace, then Add a workspace."""
-        group = Adw.PreferencesGroup(title="Per workspace")
-        self.workspace_widgets = {}  # workspace -> (value label, dirty dot), kept current by refresh()
+        """The Per workspace list: a row per workspace, then Add a workspace.
+
+        Under a monitor each row shows what applies there and where it comes from
+        (subtitle); its control and ↺ edit the Monitor workspace override only.
+        A named workspace's row there is read-only.
+        """
+        monitor = self.viewing.monitor
+        group = Adw.PreferencesGroup(title="Per workspace" if monitor is None
+                                     else f"Per workspace on {self.viewing.short}")
+        # Scope -> (value label, dirty dot, row, note), kept current by refresh()
+        self.workspace_widgets = {}
         saved = settings_file.read_overrides(self.cat, self.saved_text or "")
-        for r in workspace_rows(self.model, setting, self.layouts):
-            title = f"Workspace {r.workspace}" if r.workspace.isdigit() else r.workspace
+        for r in workspace_rows(self.model, setting, self.layouts, monitor):
+            title = workspace_title(r.scope[1])
             note = r.note or ""
-            if setting.name in self.detected.missing and setting.name in saved.get(r.workspace, {}):
-                note = _not_applied(saved[r.workspace][setting.name])
-            row = Adw.ActionRow(title=title, subtitle=note, use_markup=False)
+            if setting.name in self.detected.missing and setting.name in saved.get(r.scope, {}):
+                note = _not_applied(saved[r.scope][setting.name])
+            row = Adw.ActionRow(title=title, subtitle=_joined(r.source, note), use_markup=False)
             text = Gtk.Label(label=r.text, css_classes=["dim-label"])
             dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], visible=r.dirty, tooltip_text="Unsaved change")
-            self.workspace_widgets[r.workspace] = (text, dot)
+            self.workspace_widgets[r.scope] = (text, dot, row, note)
+            if not r.settable:
+                # A named workspace: the monitor's override changes it, but it can't have its own value there.
+                row.set_tooltip_text(f"A named workspace can't have its own value on {self.viewing.short}: "
+                                     "change its Workspace override under All monitors")
+                row.add_suffix(text)
+                group.add(row)
+                continue
             if r.overridden:
-                # ↺ goes back to global; the control edits the workspace's own value.
+                # ↺ goes back to what is under it; the control edits the scope's own value.
+                tip = "Back to global" if monitor is None else f"Back to what applies on {self.viewing.short}"
                 back = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER,
-                                  tooltip_text="Back to global", css_classes=["flat"])
-                back.update_property([Gtk.AccessibleProperty.LABEL], ["Back to global"])
-                back.connect("clicked", lambda *_, ws=r.workspace: self.clear_override(ws, setting.name))
+                                  tooltip_text=tip, css_classes=["flat"])
+                back.update_property([Gtk.AccessibleProperty.LABEL], [tip])
+                back.connect("clicked", lambda *_, scope=r.scope: self.clear_override(scope, setting.name))
                 row.add_suffix(back)
-                for widget in self._control(setting, self.model.override(r.workspace, setting.name),
-                                            lambda v, ws=r.workspace: self.change_override(ws, setting.name, v)):
+                for widget in self._control(setting, self.model.override(r.scope, setting.name),
+                                            lambda v, scope=r.scope: self.change_override(scope, setting.name, v)):
                     row.add_suffix(widget)
             else:
-                # Following global: no control, so it can't go stale when the global value moves.
+                # Following what is under it: no control, so it can't go stale when that moves.
                 row.add_suffix(text)
                 own = Gtk.Button(label="Set its own", valign=Gtk.Align.CENTER, css_classes=["flat"],
-                                 tooltip_text="Give this workspace its own value, starting from the global one")
-                own.connect("clicked", lambda *_, ws=r.workspace: self.own_value(ws, setting.name))
+                                 tooltip_text="Give this workspace its own value, starting from the global one"
+                                 if monitor is None else f"Give this workspace its own value on "
+                                 f"{self.viewing.short}, starting from what applies there")
+                own.connect("clicked", lambda *_, scope=r.scope: self.own_value(scope, setting.name))
                 row.add_suffix(own)
             row.add_suffix(dot)
             group.add(row)
             warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             warning_row = Gtk.ListBoxRow(child=warnings, activatable=False, selectable=False, visible=False)
             group.add(warning_row)
-            self.workspace_warnings[r.workspace] = (warning_row, warnings)
+            self.workspace_warnings[r.scope] = (warning_row, warnings)
         # The text is kept exactly as typed: it is the rule's workspace string.
         add = Adw.EntryRow(title="Add a workspace")
-        add.set_tooltip_text("A workspace as a rule names it: 3, name:web, special:scratch")
+        add.set_tooltip_text("A workspace as a rule names it: 3, name:web, special:scratch" if monitor is None
+                             else "A workspace number: Hyprland can't match a named workspace on one monitor")
         button = Gtk.Button(label="Add", valign=Gtk.Align.CENTER, sensitive=False, css_classes=["flat"])
         add.connect("changed", lambda row: button.set_sensitive(bool(row.get_text().strip())))
         add.connect("entry-activated", lambda row: self.add_workspace(row.get_text()))
@@ -1016,25 +1214,27 @@ class Window(Adw.ApplicationWindow):
         self.model.set(name, value)
         self.refresh()
 
-    def change_override(self, workspace, name, value):
-        self.model.set_override(workspace, name, value)
+    def change_override(self, scope, name, value):
+        self.model.set_override(scope, name, value)
         self.refresh()
 
-    def own_value(self, workspace, name):
-        self.model.set_override(workspace, name, self.model.value(name))
+    def own_value(self, scope, name):
+        self.model.set_override(scope, name, self.model.applies(name, *scope)[0])
         self.show_inspector()
         self.refresh()
 
-    def clear_override(self, workspace, name):
-        self.model.clear_override(workspace, name)
+    def clear_override(self, scope, name):
+        self.model.clear_override(scope, name)
         self.show_inspector()
         self.refresh()
 
     def add_workspace(self, workspace):
+        monitor = self.viewing.monitor
         try:
-            self.model.add_workspace(workspace)
+            self.model.add_scope((None, workspace) if monitor is None else (monitor, workspace.strip()))
         except ValueError as e:
-            self.toasts.add_toast(Adw.Toast(title=str(e).capitalize()))
+            why = str(e)
+            self.toasts.add_toast(Adw.Toast(title=why[:1].upper() + why[1:]))
             return
         self.show_inspector()
         self.refresh()
@@ -1714,6 +1914,11 @@ def uninstall(environ, config: str | None = None) -> int:
 def _why(e: Exception) -> str:
     """An error as a toast says it: an OSError's strerror ("Permission denied"), else its message."""
     return getattr(e, "strerror", None) or str(e)
+
+
+def _joined(source, note) -> str:
+    """A Per workspace row's subtitle: where its value comes from, then its note."""
+    return "\n".join(part for part in (source, note) if part)
 
 
 def _not_applied(value) -> str:
