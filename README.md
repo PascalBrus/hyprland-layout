@@ -403,7 +403,7 @@ hl.workspace_rule({
 
 ### Monitor overrides
 
-A workspace that isn't bound to a monitor goes wherever you are: docked, workspace 1 is on the ultrawide; undocked, it's on the laptop screen, where three columns are too narrow. Monitor overrides give a monitor its own settings, so the same workspace takes another shape there. They are ordinary workspace rules with Hyprland's `m[desc:…]` selector: Hyprland merges every rule that matches a workspace, and threecol reads the result as it reads any `layout_opts`, so threecol itself has nothing to set. The Settings app writes these rules for you; this part is for writing them by hand.
+A workspace that isn't bound to a monitor goes wherever you are: docked, workspace 1 is on the ultrawide; undocked, it's on the laptop screen, where three zones are too narrow. Monitor overrides give a monitor its own settings, so the same workspace takes another shape there. They are ordinary workspace rules with Hyprland's `m[desc:…]` selector: Hyprland merges every rule that matches a workspace, and threecol reads the result as it reads any `layout_opts`, so threecol itself has nothing to set. The Settings app writes these rules for you; this part is for writing them by hand.
 
 There are three kinds of rule. They win in this order, weakest first:
 
@@ -416,7 +416,7 @@ There are three kinds of rule. They win in this order, weakest first:
 
 Each rule sets only the keys it names; every other key comes from a weaker one. The global settings and the Workspace overrides together are **All monitors**: what a monitor gets wherever it has no override of its own. Kept sizes still win over all four until `reset`, as on one monitor.
 
-**Worked example.** On the ultrawide, workspace 1 has three columns with narrow sides. On the laptop, no workspace has a Left zone, and workspace 1 gets a wider Right zone than the rest. The descriptions are made up: use your own (see below).
+**Worked example.** On the ultrawide, workspace 1 has all three zones, with narrow side zones. On the laptop, no workspace has a Left zone, and workspace 1 gets a wider Right zone than the rest. The descriptions are made up: use your own (see below).
 
 ```lua
 -- Workspace override: workspace 1, on every monitor, narrow sides
