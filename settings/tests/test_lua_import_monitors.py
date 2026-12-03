@@ -39,6 +39,31 @@ def test_a_one_workspace_range_on_a_monitor_gives_a_monitor_workspace_override(t
     assert found.couldnt == []
 
 
+@pytest.mark.parametrize("workspace", [
+    "m[eDP-1]",
+    f"r[1-5] m[desc:{LAPTOP}]",
+    f"r[3-4] m[desc:{LAPTOP}]",
+    f"r[0-0] m[desc:{LAPTOP}]",
+    f"m[desc:{LAPTOP}] r[3-3]",
+    f"name:web m[desc:{LAPTOP}]",
+    f"m[desc:{LAPTOP}] n[s:web]",
+    "m[desc: ]",
+])
+def test_any_other_monitor_rule_goes_to_couldnt_import_with_file_and_line(tmp_path, workspace):
+    (tmp_path / "rules.lua").write_text(dedent(f"""\
+        hl.workspace_rule({{ workspace = "2", layout_opts = {{ left_rows = 2 }} }})
+        hl.workspace_rule({{ workspace = {workspace!r},
+                             layout_opts = {{ left_rows = 3 }} }})
+        """))
+
+    found = read(CAT, entry(tmp_path, 'require("rules")\n'))
+
+    assert overrides(found) == {(None, "2"): {"left_rows": 2}}
+    assert [(p.where, p.what) for p in found.couldnt] == [
+        ("rules.lua:2", f"layout_opts for workspace {workspace}: only m[desc:…] and r[N-N] m[desc:…] rules"
+                        " import; Hyprland still applies this one")]
+
+
 @pytest.mark.parametrize("workspace, scope", [
     (f"r[3-3]m[desc:{LAPTOP}]", (LAPTOP, "3")),
     (f"r[3-3]   m[desc:{LAPTOP}]", (LAPTOP, "3")),
