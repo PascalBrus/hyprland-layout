@@ -6,6 +6,7 @@
     found.overrides   # workspace -> {name -> Set}, from hl.workspace_rule layout_opts
     found.rules       # [{"workspaceString", "layout"}], for hypr.Layouts
     found.couldnt     # [Problem(where, what)]: the Couldn't import list
+    found.steps       # [config_locate.Required | Touch], in the order Lua runs them
 
 It reads entry, and the files it requires, in the order Lua runs them. It
 understands literal calls, `local`s holding literals or tables, and `..`.
@@ -24,6 +25,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import config_locate
 from catalogue import Catalogue, valid
 from keys import DESCRIPTION, FIXED, SWITCHES, Bind, ComboError, key_string, parse
 
@@ -60,6 +62,7 @@ class Found:
     couldnt: list = field(default_factory=list)
     files: list = field(default_factory=list)
     binds: list = field(default_factory=list)  # [KeyBind], in the order Lua runs them
+    steps: list = field(default_factory=list)  # [config_locate.Required | Touch], in the order Lua runs them
 
 
 # ── values ──────────────────────────────────────────────────────────────────
@@ -230,9 +233,10 @@ class LuaSyntax(Exception):
 
 # ── the reader ──────────────────────────────────────────────────────────────
 
-def read(cat: Catalogue, entry, skip=None) -> Found:
+def read(cat: Catalogue, entry, skip=None, home=None) -> Found:
+    """home: what a require("~/…") starts from; the user's home by default."""
     entry = Path(entry)
-    reader = Reader(cat, entry.parent, Path(skip) if skip else None)
+    reader = Reader(cat, entry.parent, Path(skip) if skip else None, Path(home) if home else Path.home())
     reader.run_file(entry)
     return reader.found
 
@@ -307,13 +311,14 @@ class Reader:
 
     CALLS = {}  # call name -> method(self, args, line), filled by @handles
 
-    def __init__(self, cat: Catalogue, root: Path, skip: Path | None):
+    def __init__(self, cat: Catalogue, root: Path, skip: Path | None, home: Path):
         self.settings = {s.name: s for s in cat.settings}
         self.targets = {}  # a target's action, in _form -> the target
         for d in cat.dispatchers:
             for t in d.targets:
                 self.targets[_form(_Parser(self, Path(), tokens(t.lua)).expr())] = t
         self.root = root
+        self.home = home
         self.skip = _same(skip)
         self.found = Found()
         self.seen = set()  # files already run: Lua's require runs a module once
@@ -399,6 +404,7 @@ def _threecol(self, path, table, prefix):
             self.couldnt(path, line, f"unknown setting plugin.threecol.{name}")
         else:
             self.found.settings[name] = Set(_setting_value(setting, value), self.where(path, line))
+            self.found.steps.append(config_locate.Touch(self.where(path, line)))
 
 
 Reader._threecol = _threecol
@@ -443,6 +449,7 @@ def _workspace_rule(self, path, args, line, context):
                                          " it follows the global value")
             continue
         self.found.overrides.setdefault(workspace, {})[key] = Set(value, self.where(path, key_line))
+        self.found.steps.append(config_locate.Touch(self.where(path, key_line)))
 
 
 @handles("hl.bind")
@@ -490,6 +497,8 @@ def _bind(self, path, args, line, context):
             options[name] = value
     self.found.binds.append(KeyBind(key, combo, target.lua if target else None, options,
                                     target.lua if target else _source(action), where))
+    if target:
+        self.found.steps.append(config_locate.Touch(where))
 
 
 @handles("hl.unbind")
@@ -928,12 +937,14 @@ class _Parser:
         module = args[0] if args else None
         if not isinstance(module, str):
             return Unknown("a module")
+        files = config_locate.require_files(module, self.reader.root, self.reader.home)
+        self.reader.found.steps.append(config_locate.Required(module, self.path, line,
+                                                              self.reader.where(self.path, line), tuple(files)))
         if self.current_context():
             self.reader.couldnt(self.path, line, f"require({_lua_text(module)}) {self.current_context()}:"
                                                  " its file isn't read")
             return Unknown("a module")
-        rel = module.replace(".", "/")
-        for candidate in (self.reader.root / f"{rel}.lua", self.reader.root / rel / "init.lua"):
+        for candidate in files:
             if candidate.is_file():
                 self.reader.run_file(candidate)
                 break

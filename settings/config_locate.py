@@ -14,6 +14,67 @@ from dataclasses import dataclass
 from pathlib import Path
 
 NAME = "threecol-settings.lua"
+MARKER = "-- threecol Settings app: keep this line last"
+
+
+@dataclass(frozen=True)
+class Required:
+    """A require(module) call lua_import found, and the files it may load (require_files)."""
+    module: str
+    file: Path
+    line: int
+    where: str
+    files: tuple
+
+
+@dataclass(frozen=True)
+class Touch:
+    """Something that sets a threecol setting, a layout_opts key or a bind for a Bind target."""
+    where: str
+
+
+@dataclass(frozen=True)
+class Require:
+    """The require that loads the Settings file."""
+    file: Path  # the file it is in
+    line: int
+    module: str  # as written
+    where: str  # file:line, the file relative to hyprland.lua's folder
+    after: tuple  # file:line of each threecol setting or bind Lua runs after it
+
+
+def find_require(found, settings: Path) -> Require | None:
+    """The first require in `found` (lua_import.read's) that loads `settings`.
+
+    Any require whose module resolves to the file counts: a module name, a
+    ~ or absolute path, with or without the marker.
+    """
+    target = _same(settings)
+    for i, step in enumerate(found.steps):
+        if isinstance(step, Required) and any(_same(f) == target for f in step.files):
+            after = tuple(s.where for s in found.steps[i + 1:] if isinstance(s, Touch))
+            return Require(step.file, step.line, step.module, step.where, after)
+    return None
+
+
+def require_files(module: str, folder: Path, home: Path) -> list[Path]:
+    """The files require(module) may load, in the order Hyprland 0.57.2 tries them.
+
+    A module starting with /, ./, ../ or ~/ is a path from hyprland.lua's
+    folder (ConfigManager.cpp resolveExplicitLuaRequireFile): the path, then
+    with .lua added, then its init.lua. Any other is looked up in
+    package.path, which Hyprland starts with <folder>/?.lua;<folder>/?/init.lua.
+    """
+    if module.startswith(("/", "./", "../", "~/")):
+        base = Path(home) / module[2:] if module.startswith("~/") else Path(folder) / module
+        base = Path(os.path.normpath(base))
+        return [base, *([] if module.endswith(".lua") else [base.with_name(base.name + ".lua")]), base / "init.lua"]
+    rel = module.replace(".", "/")
+    return [Path(folder) / f"{rel}.lua", Path(folder) / rel / "init.lua"]
+
+
+def _same(path: Path) -> Path:
+    return Path(path).resolve()
 
 
 def hyprland_config(argv: list[str], environ, cwd: Path, etc_xdg=Path("/etc/xdg")) -> Path | None:
