@@ -10,7 +10,7 @@
 It reads entry, and the files it requires, in the order Lua runs them. It
 understands literal calls, `local`s holding literals or tables, and `..`.
 Anything else that might set a threecol setting or layout_opts goes to
-Couldn't import with its file:line: a call in a loop or inside a function, a
+Couldn't import with its file:line: a call in a loop, an if or a function, a
 value it can't work out, an invalid value, an unknown setting or
 layout_opts key. It never runs the files.
 
@@ -706,13 +706,13 @@ class _Parser:
                 self.next()
                 self.expr()
                 self.expect("then")
-                self.block()
+                self.block("in an if")
                 while self.accept("elseif"):
                     self.expr()
                     self.expect("then")
-                    self.block()
+                    self.block("in an if")
                 if self.accept("else"):
-                    self.block()
+                    self.block("in an if")
                 self.expect("end")
             elif word == "while":
                 self.next()
@@ -929,6 +929,8 @@ class _Parser:
         if not isinstance(module, str):
             return Unknown("a module")
         if self.current_context():
+            self.reader.couldnt(self.path, line, f"require({_lua_text(module)}) {self.current_context()}:"
+                                                 " its file isn't read")
             return Unknown("a module")
         rel = module.replace(".", "/")
         for candidate in (self.reader.root / f"{rel}.lua", self.reader.root / rel / "init.lua"):
