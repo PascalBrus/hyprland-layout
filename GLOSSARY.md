@@ -87,3 +87,19 @@ _Avoid_: stock bind, Hyprland action, default bind
 **threecol dispatcher**:
 A bind target threecol adds through the layout message, such as Chain focus, Step resize and reset. It always behaves the threecol way and has no switch.
 _Avoid_: threecol action, custom bind, layout command
+
+**Workspace override**:
+A setting given to one workspace, on every monitor. It wins over the global setting.
+_Avoid_: workspace setting, layout_opts
+
+**Monitor override**:
+A setting given to every workspace on one monitor. It wins over the global setting and every Workspace override.
+_Avoid_: monitor config, monitor profile, per-monitor setting
+
+**Monitor workspace override**:
+A setting given to one workspace while it is on one monitor. It wins over everything else.
+_Avoid_: monitor-bound workspace setting
+
+**All monitors**:
+The global settings and the Workspace overrides, which apply on a monitor wherever it has no Monitor override or Monitor workspace override of its own.
+_Avoid_: global scope, default monitor
