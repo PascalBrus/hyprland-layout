@@ -16,38 +16,49 @@ from keys import Bind, ComboError, key_string, parse
 
 
 @dataclass(frozen=True)
-class Move:
-    """A combo `take` moved from `taken_from` to `to`; `index` was its place there."""
-    combo: str
-    to: str
-    taken_from: str
+class Taken:
+    """One target `take` took the combo from: its `bind`, and `index`, its place there."""
+    lua: str
     bind: Bind
     index: int
 
 
+@dataclass(frozen=True)
+class Move:
+    """A combo `take` moved to `to` from every other target holding it (import can leave it on several)."""
+    combo: str
+    to: str
+    taken: tuple  # of Taken, in `combos` order
+
+    @property
+    def taken_from(self) -> tuple:
+        return tuple(t.lua for t in self.taken)
+
+
 def take(combos: dict, lua: str, bind: Bind) -> tuple[dict, Move | None]:
-    """Add `bind` to `lua`. Another target holding the combo loses it: the Move says which."""
+    """Add `bind` to `lua`. Every other target holding the combo loses it: the Move says which."""
     out = dict(combos)
-    move = None
+    taken = []
     for other, binds in combos.items():
+        if other == lua:
+            continue
         for index, b in enumerate(binds):
-            if other != lua and b.combo == bind.combo:
-                move = Move(bind.combo, lua, other, b, index)
+            if b.combo == bind.combo:
+                taken.append(Taken(other, b, index))
                 out[other] = binds[:index] + binds[index + 1:]
                 break
-        if move:
-            break
     out[lua] = out.get(lua, ()) + (bind,)
-    return {k: v for k, v in out.items() if v}, move
+    return {k: v for k, v in out.items() if v}, Move(bind.combo, lua, tuple(taken)) if taken else None
 
 
 def undo(combos: dict, move: Move) -> dict:
-    """Undo a Move: the new target loses the combo and the old one gets it back, in its place."""
+    """Undo a Move: the new target loses the combo and each old one gets it back, in its place."""
     out = dict(combos)
     out[move.to] = tuple(b for b in out.get(move.to, ()) if b.combo != move.combo)
-    old = out.get(move.taken_from, ())
-    if all(b.combo != move.combo for b in old):
-        out[move.taken_from] = old[:move.index] + (move.bind,) + old[move.index:]
+    for t in move.taken:
+        old = out.get(t.lua, ())
+        if all(b.combo != move.combo for b in old):
+            out[t.lua] = old[:t.index] + (t.bind,) + old[t.index:]
     return {k: v for k, v in out.items() if v}
 
 

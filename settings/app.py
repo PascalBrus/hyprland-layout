@@ -323,9 +323,10 @@ class Window(Adw.ApplicationWindow):
         return clashes.doubles(self.model.binds(), self.settled().others, self.model.label)
 
     def moved(self, move):
-        """A combo was taken from another target: say so, with Undo, until the screen is left or Saved."""
+        """A combo was taken from other targets: say so, with Undo, until the screen is left or Saved."""
         self.end_move()
-        toast = Adw.Toast(title=f"{move.combo} taken from {self.model.label(move.taken_from)}",
+        labels = " and ".join(self.model.label(lua) for lua in move.taken_from)
+        toast = Adw.Toast(title=f"{move.combo} taken from {labels}",
                           button_label="Undo", timeout=0, use_markup=False)
         toast.connect("button-clicked", lambda *_: self.undo_move(move))
         toast.connect("dismissed", lambda t: setattr(self, "move_toast", None) if self.move_toast is t else None)

@@ -20,7 +20,7 @@ def test_a_combo_on_another_target_moves_to_the_new_one():
 
     assert m.combos(FOCUS_LEFT) == (Bind("SUPER + J"),)
     assert m.combos(FOCUS_DOWN) == (Bind("SUPER + Down"),)
-    assert move.combo == "SUPER + J" and move.taken_from == FOCUS_DOWN
+    assert move.combo == "SUPER + J" and move.taken_from == (FOCUS_DOWN,)
     assert m.changed_targets() == {FOCUS_LEFT, FOCUS_DOWN}
 
 
@@ -35,13 +35,33 @@ def test_undo_puts_both_targets_back():
     assert not m.dirty
 
 
+FOCUS_RIGHT = 'hl.dsp.focus({ direction = "right" })'
+
+
+def test_a_combo_import_left_on_two_targets_moves_from_both_and_undo_gives_both_back():
+    m = Model(CAT, {})
+    m.take({}, {}, {FOCUS_DOWN: [Bind("SUPER + J")], FOCUS_RIGHT: [Bind("SUPER + L"), Bind("SUPER + J")]})
+
+    move = m.add_combo(FOCUS_LEFT, "SUPER + J")
+
+    assert m.combos(FOCUS_LEFT) == (Bind("SUPER + J"),)
+    assert m.combos(FOCUS_DOWN) == () and m.combos(FOCUS_RIGHT) == (Bind("SUPER + L"),)
+    assert move.taken_from == (FOCUS_DOWN, FOCUS_RIGHT)
+
+    m.undo_move(move)
+
+    assert m.combos(FOCUS_LEFT) == ()
+    assert m.combos(FOCUS_DOWN) == (Bind("SUPER + J"),)
+    assert m.combos(FOCUS_RIGHT) == (Bind("SUPER + L"), Bind("SUPER + J"))
+
+
 def test_an_unsaved_combo_moves_too():
     m = Model(CAT, {})
     m.add_combo(FOCUS_DOWN, "SUPER + J")
 
     move = m.add_combo(FOCUS_LEFT, "SUPER + J")
 
-    assert move.taken_from == FOCUS_DOWN
+    assert move.taken_from == (FOCUS_DOWN,)
     assert m.combos(FOCUS_DOWN) == () and m.combos(FOCUS_LEFT) == (Bind("SUPER + J"),)
 
 
@@ -136,7 +156,7 @@ def test_a_reserved_combo_typed_in_follows_the_same_rules():
 
     move = m.add_combo(FOCUS_LEFT, "SUPER + L")
 
-    assert move.taken_from == FOCUS_DOWN
+    assert move.taken_from == (FOCUS_DOWN,)
     assert doubles(m.binds(), reserved, m.label) == {(FOCUS_LEFT, "SUPER + L"): [Other("exec_cmd")]}
 
 
