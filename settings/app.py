@@ -168,7 +168,8 @@ class Window(Adw.ApplicationWindow):
         self.entries = {**self.settings, **{d.readme: d for d in self.cat.dispatchers}}
         self.selected = self.entries.get(select, self.cat.settings[0])
         # The monitor selector: its choices, and the one being viewed (None: All monitors).
-        self.monitor_choices = monitors.choices(hypr.monitors())
+        self.found_monitors = hypr.monitors()
+        self.monitor_choices = monitors.choices(self.found_monitors, self.model)
         self.viewing = self.monitor_choices[0]
         self.expanded = {group: True for group in self.cat.groups}  # for the session
         self.searching = False
@@ -241,6 +242,14 @@ class Window(Adw.ApplicationWindow):
         unavailable = Gio.SimpleAction.new("monitor-unavailable", None)
         unavailable.set_enabled(False)  # greys out the monitors that can't be picked
         self.add_action(unavailable)
+        # #129: Add a monitor… asks for a description; add-monitor-as takes it
+        # straight away, for the live checks.
+        add_monitor = Gio.SimpleAction.new("add-monitor", None)
+        add_monitor.connect("activate", lambda *_: self.ask_monitor())
+        self.add_action(add_monitor)
+        add_monitor_as = Gio.SimpleAction.new("add-monitor-as", GLib.VariantType.new("s"))
+        add_monitor_as.connect("activate", lambda _a, text: self.add_monitor(text.get_string()))
+        self.add_action(add_monitor_as)
 
         self.title = Adw.WindowTitle(title=TITLE)
         header = Adw.HeaderBar(title_widget=self.title)
@@ -463,7 +472,64 @@ class Window(Adw.ApplicationWindow):
                 item = Gio.MenuItem.new(label, None)
                 item.set_action_and_target_value("win.view-monitor", GLib.Variant("s", c.monitor or ""))
                 menu.append_item(item)
+        add = Gio.Menu()
+        add.append("Add a monitor…", "win.add-monitor")
+        menu.append_section(None, add)
         return menu
+
+    def update_monitor_choices(self):
+        """The selector's choices again, now that the model's monitors may have changed (Save, Discard,
+        a monitor added); back to All monitors if the one viewed has left. False if it has."""
+        now = monitors.choices(self.found_monitors, self.model)
+        if now != self.monitor_choices:
+            self.monitor_choices = now
+            self.monitor_button.set_menu_model(self._monitor_menu())
+        viewing = next((c for c in now if c.monitor == self.viewing.monitor and not c.why_not), None)
+        if viewing is None:
+            self.view_monitor(None)
+            return False
+        self.viewing = viewing
+        return True
+
+    def ask_monitor(self):
+        """Add a monitor…: a description typed by hand, refused with the reason while it can't be used."""
+        entry = Gtk.Entry(placeholder_text="Description, as hyprctl monitors all shows it", activates_default=True)
+        dialog = Adw.AlertDialog(heading="Add a monitor",
+                                 body="Its overrides match the monitor whose description starts with this,"
+                                      " connected or not.",
+                                 extra_child=entry)
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("add", "Add")
+        dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("add")
+        dialog.set_close_response("cancel")
+        dialog.set_response_enabled("add", False)
+        body = dialog.get_body()
+
+        def check(*_):
+            try:
+                monitors.typed(entry.get_text())
+            except ValueError as e:
+                dialog.set_body(body if not entry.get_text().strip() else f"{e}.")
+                dialog.set_response_enabled("add", False)
+                return
+            dialog.set_body(body)
+            dialog.set_response_enabled("add", True)
+        entry.connect("changed", check)
+        dialog.connect("response", lambda _d, choice: choice == "add" and self.add_monitor(entry.get_text()))
+        dialog.present(self)
+
+    def add_monitor(self, text):
+        """A monitor by its typed description: listed (not connected, unless Hyprland knows it) and viewed."""
+        try:
+            description = monitors.typed(text)
+        except ValueError as e:
+            self.toasts.add_toast(Adw.Toast(title=str(e), use_markup=False))
+            return
+        if not any(c.monitor == description for c in self.monitor_choices):
+            self.model.add_scope((description, None))  # empty until set; Save drops it again
+            self.update_monitor_choices()
+        self.view_monitor(description)
 
     def view_monitor(self, monitor):
         """Look at `monitor`'s settings (a description; None: All monitors), keeping the selection,
@@ -485,6 +551,8 @@ class Window(Adw.ApplicationWindow):
     # ── state shown everywhere ───────────────────────────────────────────
 
     def refresh(self):
+        if not self.update_monitor_choices():
+            return  # view_monitor(None) refreshed
         changed = self.model.changed()
         # With nothing unsaved, Save may still write another file: a bind in the
         # user's files came or went, so a key is now kept or left to theirs.
