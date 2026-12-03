@@ -97,3 +97,9 @@ def test_a_loaded_threecol_isnt_gone_and_hyprpm_isnt_asked():
 
 def test_without_an_answer_from_hyprpm_threecol_isnt_gone():
     assert not detect(CAT, FakeHypr(loaded=False, listed=None)).gone  # no hyprpm, or it failed
+
+
+def test_what_the_build_lacks_is_counted_in_words():
+    assert detect(CAT, FakeHypr(lacks={"step"})).lacking() == "1 setting needs a newer threecol"
+    assert detect(CAT, FakeHypr(lacks={"step", "wrap.swap"})).lacking(still=True) == (
+        "2 settings still need a newer threecol")

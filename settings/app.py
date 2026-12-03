@@ -1221,11 +1221,10 @@ class Window(Adw.ApplicationWindow):
 
     def check_again(self):
         self.redetect()
-        n = len(self.detected.missing)
         self.toasts.add_toast(Adw.Toast(
             title="Hyprland isn't running" if not self.detected.running
             else "threecol isn't loaded" if not self.detected.loaded
-            else f"{n} setting{'' if n == 1 else 's'} still need{'s' if n == 1 else ''} a newer threecol" if n
+            else self.detected.lacking(still=True) if self.detected.missing
             else "Your threecol build has every setting"))
 
     def show_detected(self):
@@ -1244,10 +1243,8 @@ class Window(Adw.ApplicationWindow):
             self.plugin_banner.set_title(NOT_LOADED)
             self.plugin_banner.set_button_label("Check again")
             self.plugin_banner.set_revealed(self.detected.running and not self.detected.loaded)
-        n = len(self.detected.missing)
-        self.missing_count.set_label(f"{n} setting{'' if n == 1 else 's'} need{'s' if n == 1 else ''}"
-                                     " a newer threecol")
-        self.missing_count.set_visible(bool(n))
+        self.missing_count.set_label(self.detected.lacking())
+        self.missing_count.set_visible(bool(self.detected.missing))
 
     def offer_uninstall(self) -> bool:
         """threecol is gone and this is the installed app: the banner offers to uninstall it (#96)."""

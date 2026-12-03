@@ -6,6 +6,7 @@
     found.gone                   # Hyprland runs without threecol, and hyprpm list doesn't name it: the app
                                  # offers to uninstall
     found.missing                # the settings the build lacks: greyed out in the app
+    found.lacking()              # "2 settings need a newer threecol"
     found.commented(file_has)    # the settings Save writes as commented-out lines
 
 A setting is missing when `hyprctl getoption plugin:threecol:<name>` says
@@ -32,6 +33,11 @@ class Detected:
     def gone(self) -> bool:
         """Removed, as far as can be told: Hyprland runs without it, and hyprpm says it hasn't got it."""
         return self.running and not self.loaded and self.listed is False
+
+    def lacking(self, still: bool = False) -> str:
+        """"2 settings need a newer threecol", for the count by Save and Check again's toast."""
+        n = len(self.missing)
+        return f"{n} setting{'' if n == 1 else 's'} {'still ' if still else ''}need{'s' if n == 1 else ''} a newer threecol"
 
     def commented(self, file_has) -> set:
         """What Save writes as commented-out lines; `file_has`: those the Settings file has now."""
