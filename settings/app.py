@@ -149,6 +149,7 @@ class Window(Adw.ApplicationWindow):
         self.saving = saving.Saving(hypr, history.History(self.state / "history"))
         self.known = self.saved_text  # the Settings file as the app last knew it on disk
         self.monitor = None  # the Gio.FileMonitor on the Settings file
+        self.undo_offer = False  # the next Save toast has Undo Save
         self.timer = None  # the GLib source of the wait for a Save's reload
         self.events = self._watch_reloads()
         self.read_live_binds()
@@ -1010,8 +1011,8 @@ class Window(Adw.ApplicationWindow):
             self.toasts.add_toast(Adw.Toast(title=f"Couldn't save: {e.strerror}", timeout=0))
             return
         self.model.mark_saved()
-        self.saved(lua, toast)
         self.offer_undo()
+        self.saved(lua, toast)
         # The Settings file is written: now the line that loads it, if it's missing.
         self.check_require()
         if self.require is None:
@@ -1075,7 +1076,7 @@ class Window(Adw.ApplicationWindow):
         if self.saving.errors:
             self.errors_menu.append(f"Hyprland config has errors ({len(self.saving.errors)})", "win.config-errors")
         if toast:
-            self.toasts.add_toast(Adw.Toast(title=toast, use_markup=False))
+            self.toasts.add_toast(self.save_toast(toast))
 
     def restore_previous(self):
         """The red banner's Restore previous save: the file before the last Save, written back and loaded."""
@@ -1088,6 +1089,7 @@ class Window(Adw.ApplicationWindow):
             self.toasts.add_toast(Adw.Toast(title=f"Couldn't restore: {e.strerror}", timeout=0))
             return
         self.end_move()
+        self.undo_offer = False
         self.model = Model(self.cat, settings_file.read(self.cat, text), settings_file.read_overrides(self.cat, text),
                            settings_file.read_binds(self.cat, text), settings_file.read_unbinds(text))
         self.saved(text, toast)
@@ -1145,11 +1147,19 @@ class Window(Adw.ApplicationWindow):
     # ── history, Discard, outside edits and closing (#115) ───────────────
 
     def offer_undo(self):
-        """The Undo Save toast, when the Save replaced a file: that file comes back as unsaved changes."""
-        self.undo_save_action.set_enabled(self.saving.previous is not None)
-        if self.saving.previous is not None:
-            self.toasts.add_toast(Adw.Toast(title=f"Wrote {self.path.name}", button_label="Undo Save",
-                                            action_name="win.undo-save", timeout=10, use_markup=False))
+        """Save replaced a file: the next toast that says how the Save went has Undo Save."""
+        self.undo_offer = self.saving.previous is not None
+        self.undo_save_action.set_enabled(self.undo_offer)
+
+    def save_toast(self, title):
+        """A toast for what Save did, with Undo Save once after a Save (one toast at a time shows)."""
+        toast = Adw.Toast(title=title, use_markup=False)
+        if self.undo_offer:
+            self.undo_offer = False
+            toast.set_button_label("Undo Save")
+            toast.set_action_name("win.undo-save")
+            toast.set_timeout(10)
+        return toast
 
     def undo_save(self):
         if self.saving.previous is not None:
