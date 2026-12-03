@@ -114,6 +114,7 @@ class Window(Adw.ApplicationWindow):
         self.key_mode = "type"  # the Keys group's Record / Type switch, for the session
         self.recording = None  # (target, its record button) while one records
         self.grab = hypr.KeyGrab([], None)
+        self.grab_for = None  # the (dispatcher, key mode) self.grab was asked for
         self._record_controllers()
 
         self.save_action = Gio.SimpleAction.new("save", None)
@@ -496,7 +497,11 @@ class Window(Adw.ApplicationWindow):
 
     def _keys_group(self, dispatcher):
         group = Adw.PreferencesGroup(title="Keys")
-        self.grab = hypr.key_grab(os.getpid())
+        # Three hyprctl calls: asked again when another dispatcher opens, the
+        # mode changes or Hyprland reloads, not on every rebuild.
+        if self.grab_for != (dispatcher.readme, self.key_mode):
+            self.grab = hypr.key_grab(os.getpid())
+            self.grab_for = (dispatcher.readme, self.key_mode)
         recording = self.key_mode == "record" and not self.grab.blocked
         record = Gtk.ToggleButton(label="Record", active=recording,
                                   tooltip_text="Press a combo to add it, even one Hyprland already binds")
@@ -910,6 +915,7 @@ class Window(Adw.ApplicationWindow):
         if self.pending_binds is None:
             return
         (self.unbound, self.bound), self.pending_binds = self.pending_binds, None
+        self.grab_for = None
         self.read_live_binds()
         self.show_inspector()
         self.refresh()
