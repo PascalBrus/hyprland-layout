@@ -10,6 +10,7 @@ running Hyprland's config and the require come later (#103).
 """
 
 import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -142,6 +143,45 @@ def add_require(entry: Path, settings: Path, state: Path) -> Path:
     backup = _backup(target, text, state)
     tail = "" if text.endswith("\n") or not text else "\n"
     _write_in_place(target, f"{text}{tail}\n{MARKER}\n{require_line(entry, settings)}\n")
+    return backup
+
+
+def move_settings(entry: Path, old: Path, new: Path, require: Require | None, state: Path) -> Path | None:
+    """Move the Settings file from `old` to `new` and point its require there.
+
+    The new file is written first, then the require (any, even a
+    hand-written one, wherever it is) is rewritten in place after a backup,
+    which is returned, then the old file is removed.
+    """
+    line = require_line(entry, new)
+    text = Path(old).read_text() if Path(old).exists() else None
+    if text is not None:
+        Path(new).parent.mkdir(parents=True, exist_ok=True)
+        with open(new, "w") as f:
+            f.write(text)
+    backup = None
+    if require is not None:
+        backup = rewrite_require(require, line, state)
+    if text is not None:
+        Path(old).unlink()
+    return backup
+
+
+def rewrite_require(require: Require, line: str, state: Path) -> Path:
+    """Replace the require call on its line by `line`, in place after a backup; returns the backup.
+
+    ValueError when the call isn't written in a way the app can rewrite.
+    """
+    target = Path(require.file).resolve()
+    text = target.read_text()
+    lines = text.splitlines(keepends=True)
+    call = re.compile(r"""require\s*(\(\s*)?(["'])""" + re.escape(require.module) + r"""\2(?(1)\s*\))""")
+    new, n = call.subn(lambda _: line, lines[require.line - 1], count=1)
+    if not n:
+        raise ValueError(f"the require on {require.where} isn't written as require(\"…\")")
+    lines[require.line - 1] = new
+    backup = _backup(target, text, state)
+    _write_in_place(target, "".join(lines))
     return backup
 
 

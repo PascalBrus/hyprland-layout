@@ -4,7 +4,9 @@ import os
 
 import pytest
 
-from config_locate import MARKER, add_require, cant_edit, require_line
+from catalogue import load
+from config_locate import MARKER, add_require, cant_edit, find_require, move_settings, require_line
+from lua_import import read
 
 
 @pytest.fixture
@@ -70,3 +72,40 @@ def test_a_target_that_cant_be_written_says_why(hypr, tmp_path):
     hypr.chmod(0o444)
 
     assert str(hypr) in cant_edit(link)
+
+
+def test_moving_the_settings_file_rewrites_a_hand_written_require_in_place(hypr, tmp_path):
+    old, new = hypr.parent / "threecol-settings.lua", hypr.parent / "app" / "threecol.lua"
+    old.write_text("-- the settings\n")
+    hypr.write_text("local s = require 'threecol-settings' -- mine\nhl.config({})\n")
+    inode = hypr.stat().st_ino
+    req = find_require(read(load(), hypr, skip=old), old)
+
+    backup = move_settings(hypr, old, new, req, tmp_path / "state")
+
+    assert hypr.read_text() == 'local s = require("app.threecol") -- mine\nhl.config({})\n'
+    assert hypr.stat().st_ino == inode
+    assert backup.read_text() == "local s = require 'threecol-settings' -- mine\nhl.config({})\n"
+    assert new.read_text() == "-- the settings\n"
+    assert not old.exists()
+
+
+def test_moving_rewrites_the_require_where_it_is_and_by_path_too(hypr, tmp_path):
+    old, new = hypr.parent / "threecol-settings.lua", hypr.parent / "moved.lua"
+    old.write_text("-- the settings\n")
+    hypr.write_text('require("last")\n')
+    (hypr.parent / "last.lua").write_text(f'{MARKER}\nrequire("{old}")\n')
+    req = find_require(read(load(), hypr, skip=old), old)
+
+    move_settings(hypr, old, new, req, tmp_path / "state")
+
+    assert (hypr.parent / "last.lua").read_text() == f'{MARKER}\nrequire("moved")\n'
+
+
+def test_moving_without_a_require_moves_only_the_file(hypr, tmp_path):
+    old, new = hypr.parent / "threecol-settings.lua", hypr.parent / "moved.lua"
+    old.write_text("-- the settings\n")
+
+    assert move_settings(hypr, old, new, None, tmp_path / "state") is None
+    assert new.read_text() == "-- the settings\n"
+    assert hypr.read_text() == "hl.config({ general = { gaps_in = 3 } })\n"
