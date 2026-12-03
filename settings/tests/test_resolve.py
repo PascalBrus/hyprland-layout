@@ -5,7 +5,7 @@ import pytest
 
 from catalogue import load
 from model import Model
-from resolve import CENTRE_EQUAL_WIDTHS, MIN_WIDTH, apply_fix, describe, fix_label, resolve, warnings
+from resolve import CENTRE_EQUAL_WIDTHS, MIN_MASTER_WIDTH, MIN_WIDTH, apply_fix, describe, fix_label, resolve, warnings
 
 CAT = load()
 CASES = json.loads((Path(__file__).parents[2] / "tests" / "resolve_cases.json").read_text())["cases"]
@@ -55,6 +55,27 @@ def test_a_workspace_repeating_a_global_problem_adds_only_its_own():
 
 def test_a_workspace_without_overrides_adds_nothing():
     assert warnings(_defaults(left_rows=0), {(None, "4"): {}}) == warnings(_defaults(left_rows=0), {})
+
+
+# ── under a monitor ──
+
+LAPTOP = "Chimei Innolux 0x1404"
+WIDE = "LG Electronics LG ULTRAWIDE"
+
+
+def test_a_clash_only_on_one_monitor_shows_on_its_monitor_override():
+    found = warnings(_defaults(), {(WIDE, None): {"left_width": 0.3}, (LAPTOP, None): {"fill_first": "right"}})
+
+    assert [(w.rule, w.scope, w.where) for w in found] == [(CENTRE_EQUAL_WIDTHS, (WIDE, None), (WIDE, None))]
+
+
+def test_a_workspace_fine_everywhere_that_clashes_on_one_monitor_goes_to_the_monitor_override():
+    # Workspace 3 is fine under All monitors, and the laptop is fine alone; together they leave Master too little.
+    found = warnings(_defaults(centre_master=False),
+                     {(None, "3"): {"left_width": 0.5}, (LAPTOP, None): {"right_width": 0.4}})
+
+    assert [(w.rule, w.scope, w.where) for w in found] == [(MIN_MASTER_WIDTH, (LAPTOP, None), (LAPTOP, "3"))]
+    assert dict(found[0].found) == {"left_width": 0.5, "right_width": 0.4, "min_master_width": 0.2}
 
 
 # ── the one-click fix ──

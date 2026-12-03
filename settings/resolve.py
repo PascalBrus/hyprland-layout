@@ -28,7 +28,7 @@ tests/resolve_cases.json is run against both, so they can't drift.
 """
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from model import PLACES, Scope, text_of
 
@@ -50,6 +50,7 @@ class RuleWarning:
     settings: tuple[str, ...]  # every setting involved
     fix: tuple[tuple[str, object], ...]  # setting -> what threecol uses instead
     found: tuple[tuple[str, object], ...] = ()  # setting -> its value when the rule ran
+    where: Scope | None = None  # the workspace and monitor it happens on; None: everywhere
 
 
 @dataclass
@@ -59,31 +60,60 @@ class Resolved:
 
 
 def resolve(values: dict, opts: dict, scope: Scope | None = None) -> Resolved:
-    v = {**values, **opts}
-    own = set(opts)
+    return _resolve(values, [(scope, opts)], scope)
+
+
+def _resolve(values: dict, layers: list[tuple[Scope | None, dict]], where: Scope | None) -> Resolved:
+    """The global values with each scope's layout_opts merged over them, later
+    winning, as Hyprland merges matching workspace rules. A warning belongs to
+    the strongest scope that set one of the settings causing it."""
+    v = dict(values)
+    own = {}  # setting -> the index of the strongest layer that set it
+    for i, (_scope, opts) in enumerate(layers):
+        v.update(opts)
+        own.update(dict.fromkeys(opts, i))
     r = Resolved(v)
 
-    def warn(rule, caused_by_opts, settings, fix):
+    def warn(rule, causes, settings, fix):
         found = tuple((name, v[name]) for name in settings)
-        r.warnings.append(RuleWarning(rule, scope if caused_by_opts else None, settings, fix, found))
+        setters = [own[name] for name in causes if name in own]
+        owner = layers[max(setters)][0] if setters else None
+        r.warnings.append(RuleWarning(rule, owner, settings, fix, found, where if owner else None))
 
     for rule in (_centre_needs_sides, _centre_equal_widths, _widths_fit, _row_limits_fit):
-        rule(v, own, warn)
+        rule(v, warn)
     return r
 
 
 def warnings(values: dict, overrides: dict) -> list[RuleWarning]:
-    """The globals resolved alone, then each Workspace override's scope with
-    layout_opts (overrides: Scope -> layout_opts, as Model.overrides()).
+    """Every warning, each once (overrides: Scope -> layout_opts, as Model.overrides()).
 
-    Like the plugin's report, a global warning shows once, however many
-    workspaces repeat it. Monitor scopes aren't checked yet.
+    The globals are resolved alone, then each place an override applies to,
+    with its scopes merged in the order of Model.applies: each Workspace
+    override; each monitor's Monitor override, alone and over each Workspace
+    override; each Monitor workspace override. A warning another place
+    already found (where aside) isn't repeated, so a global one shows once.
     """
     out = list(resolve(values, {}).warnings)
-    for scope, opts in overrides.items():
-        if opts and scope[0] is None:
-            out += [w for w in resolve(values, opts, scope).warnings if w.scope or w not in out]
+    for where in _places(overrides):
+        monitor, workspace = where
+        scopes = dict.fromkeys(((None, workspace), (monitor, None), (monitor, workspace)))
+        layers = [(scope, overrides.get(scope) or {}) for scope in scopes if scope != (None, None)]
+        for w in _resolve(values, layers, where).warnings:
+            if all(replace(w, where=None) != replace(o, where=None) for o in out):
+                out.append(w)
     return out
+
+
+def _places(overrides: dict) -> list[Scope]:
+    """The (monitor, workspace) places whose settings an override changes."""
+    workspaces = [ws for (m, ws), opts in overrides.items() if opts and m is None]
+    places = [(None, ws) for ws in workspaces]
+    for (m, ws), opts in overrides.items():
+        if opts and m is not None and ws is None:
+            places += [(m, None)] + [(m, w) for w in workspaces]
+    places += [scope for scope, opts in overrides.items() if opts and None not in scope]
+    return list(dict.fromkeys(places))
 
 
 def describe(warning: RuleWarning, labels: dict) -> str:
@@ -158,34 +188,34 @@ def _bounded(limit) -> bool:
     return limit != "unlimited" and limit > 0
 
 
-def _centre_needs_sides(v, own, warn):
+def _centre_needs_sides(v, warn):
     if not v["centre_master"]:
         return
     zero = [key for key in ("left_rows", "right_rows") if _missing(v[key])]
     if not zero:
         return
-    warn(CENTRE_NEEDS_SIDES, "centre_master" in own or any(k in own for k in zero),
+    warn(CENTRE_NEEDS_SIDES, ("centre_master", *zero),
          ("centre_master", *zero), (("centre_master", False),))
     v["centre_master"] = False
 
 
-def _centre_equal_widths(v, own, warn):
+def _centre_equal_widths(v, warn):
     if not v["centre_master"] or v["left_width"] == v["right_width"]:
         return
     side = (v["left_width"] + v["right_width"]) / 2
-    warn(CENTRE_EQUAL_WIDTHS, bool(own & {"centre_master", "left_width", "right_width"}),
+    warn(CENTRE_EQUAL_WIDTHS, ("centre_master", "left_width", "right_width"),
          ("centre_master", "left_width", "right_width"), (("left_width", side), ("right_width", side)))
     v["left_width"] = v["right_width"] = side
 
 
-def _widths_fit(v, own, warn):
+def _widths_fit(v, warn):
     # Only the side zones that exist count; a missing one keeps its width, unused.
     sides = [key for key, rows in (("left_width", "left_rows"), ("right_width", "right_rows"))
              if not _missing(v[rows])]
     for key in sides:
         if v[key] >= v["min_width"]:
             continue
-        warn(MIN_WIDTH, key in own, (key, "min_width"), ((key, v["min_width"]),))
+        warn(MIN_WIDTH, (key,), (key, "min_width"), ((key, v["min_width"]),))
         v[key] = v["min_width"]
 
     room = 1 - v["min_master_width"]
@@ -193,16 +223,16 @@ def _widths_fit(v, own, warn):
     if total <= room + EPSILON:
         return
     fitted = {key: v[key] * room / total for key in sides}
-    warn(MIN_MASTER_WIDTH, any(key in own for key in sides), (*sides, "min_master_width"), tuple(fitted.items()))
+    warn(MIN_MASTER_WIDTH, sides, (*sides, "min_master_width"), tuple(fitted.items()))
     v.update(fitted)
 
 
-def _row_limits_fit(v, own, warn):
+def _row_limits_fit(v, warn):
     if v["min_row_height"] <= 0:
         return
     fits = max(1, int(min(math.floor((1 + EPSILON) / v["min_row_height"]), INT_MAX)))
     for key in ("left_rows", "right_rows"):
         if not _bounded(v[key]) or v[key] <= fits:
             continue
-        warn(ROW_LIMIT, key in own, (key, "min_row_height"), ((key, fits),))
+        warn(ROW_LIMIT, (key,), (key, "min_row_height"), ((key, fits),))
         v[key] = fits
