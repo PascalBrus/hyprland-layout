@@ -393,6 +393,17 @@ def test_a_monitor_workspace_override_takes_only_a_positive_workspace_number(wor
     assert m.scopes() == [] and not m.dirty
 
 
+def test_a_named_workspace_under_a_monitor_is_refused_with_a_pointer_to_all_monitors():
+    m = Model(CAT, {})
+
+    with pytest.raises(ValueError) as e:
+        m.add_scope((LAPTOP, "name:web"))
+
+    assert str(e.value) == ("a Monitor workspace override needs a numbered workspace, not 'name:web': "
+                            "Hyprland can't match a named workspace on one monitor. "
+                            "Give it a Workspace override under All monitors instead")
+
+
 def test_a_scope_names_a_monitor_or_a_workspace():
     m = Model(CAT, {})
 

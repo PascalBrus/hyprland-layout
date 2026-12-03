@@ -352,9 +352,77 @@ def test_monitor_overrides_read_back_from_the_file():
     assert read_overrides(CAT, write(CAT, {}, overrides)) == overrides
 
 
+def test_monitor_workspace_overrides_come_last_sorted_by_description_then_workspace_number():
+    lua = write(CAT, {}, {
+        ("LG", "10"): {"left_rows": 1},
+        ("LG", "2"): {"left_rows": 2},
+        ("BOE", "3"): {"left_width": 0.3},
+        ("LG", None): {"left_rows": 0},
+        (None, "1"): {"right_rows": 1},
+    })
+
+    assert lua == CONFIG_EMPTY + """
+hl.workspace_rule({
+    workspace = "1",
+    layout_opts = {
+        right_rows = 1,
+    },
+})
+
+hl.workspace_rule({
+    workspace = "m[desc:LG]",
+    layout_opts = {
+        left_rows = 0,
+    },
+})
+
+hl.workspace_rule({
+    workspace = "r[3-3] m[desc:BOE]",
+    layout_opts = {
+        left_width = 0.3,
+    },
+})
+
+hl.workspace_rule({
+    workspace = "r[2-2] m[desc:LG]",
+    layout_opts = {
+        left_rows = 2,
+    },
+})
+
+hl.workspace_rule({
+    workspace = "r[10-10] m[desc:LG]",
+    layout_opts = {
+        left_rows = 1,
+    },
+})
+"""
+
+
+def test_all_three_kinds_of_override_read_back_from_the_file():
+    overrides = {
+        (None, "2"): {"left_rows": 2},
+        (None, "name:web"): {"centre_master": False},
+        ("BOE 0x0BCA", None): {"left_rows": 0, "fill_first": "right"},
+        ("BOE 0x0BCA", "2"): {"left_width": 0.3},
+        ('Dell "U2720Q" \\ 0x1', "12"): {"right_rows": 1, "centre_master": False},
+    }
+
+    assert read_overrides(CAT, write(CAT, {}, overrides)) == overrides
+
+
+def test_a_monitor_workspace_override_the_build_lacks_reads_back():
+    overrides = {("BOE", "4"): {"left_rows": 2, "centre_master": False}}
+    lua = write(CAT, {}, overrides, missing={"centre_master"})
+
+    assert read_overrides(CAT, lua) == overrides
+    assert needs_newer(CAT, lua) == {"centre_master"}
+
+
 def test_a_workspace_rule_that_isnt_a_whole_monitor_selector_reads_back_as_a_workspace_override():
     overrides = {(None, "m[desc:A] x"): {"left_rows": 1}, (None, "m[eDP-1]"): {"left_rows": 2},
-                 (None, "r[1-3] m[desc:A]"): {"left_rows": 3}}
+                 (None, "r[1-3] m[desc:A]"): {"left_rows": 3}, (None, "r[0-0] m[desc:A]"): {"left_rows": 4},
+                 (None, "r[2-2] m[desc:A] x"): {"left_rows": 0}}
 
     assert read_overrides(CAT, write(CAT, {}, overrides)) == overrides
 

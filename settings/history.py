@@ -121,8 +121,11 @@ def changes(cat: Catalogue, before: str, after: str) -> str:
 
 
 def _where(scope) -> str:
-    """The scope as a change names it: "workspace 2", "monitor BOE 0x0BCA"."""
+    """The scope as a change names it: "workspace 2", "monitor BOE 0x0BCA",
+    "workspace 2 on monitor BOE 0x0BCA"."""
     monitor, workspace = scope
     if monitor is None:
         return f"workspace {workspace}"
-    return f"monitor {monitor}"  # #128: a Monitor workspace override names both
+    if workspace is None:
+        return f"monitor {monitor}"
+    return f"workspace {workspace} on monitor {monitor}"

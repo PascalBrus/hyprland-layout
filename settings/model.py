@@ -24,7 +24,8 @@ overrides, the combos per Bind target, and what is unsaved.
     m.combos(lua), m.binds(), m.keys_text(dispatcher), m.changed_targets()
     m.saved_combos(), m.label(lua), m.unbind()
 
-A Monitor workspace override's workspace is a positive number, and only
+A Monitor workspace override's workspace is a positive number
+(numbered(workspace)), and only
 per-workspace settings take overrides, in any scope.
 
 A value differs from its saved one or it doesn't: changing a value back
@@ -264,6 +265,11 @@ class Model:
             self._combos.pop(lua, None)
 
 
+def numbered(workspace: str) -> bool:
+    """A positive workspace number, the only workspace a Monitor workspace override takes."""
+    return re.fullmatch(r"[1-9][0-9]*", workspace) is not None
+
+
 def _check(scope: Scope) -> None:
     """ValueError unless the scope can be written as a Hyprland workspace rule."""
     monitor, workspace = scope
@@ -273,9 +279,10 @@ def _check(scope: Scope) -> None:
         raise ValueError("a monitor needs a description")
     if monitor is not None and workspace is not None:
         # Written as r[N-N] m[desc:…]: Hyprland can't combine name: with m[...].
-        if not re.fullmatch(r"[1-9][0-9]*", workspace):
+        if not numbered(workspace):
             raise ValueError(f"a Monitor workspace override needs a numbered workspace, not {workspace!r}: "
-                             "Hyprland can't match a named workspace on one monitor")
+                             "Hyprland can't match a named workspace on one monitor. "
+                             "Give it a Workspace override under All monitors instead")
     elif workspace is not None and not workspace.strip():
         raise ValueError("a workspace needs a name or number")
 

@@ -1,11 +1,24 @@
 """What the inspector's Per workspace list shows for a setting.
 
-    for r in rows(model, setting, hypr.layouts()):
-        r.scope, r.text, r.overridden, r.dirty, r.note   # r.scope: (None, workspace)
+    for r in rows(model, setting, hypr.layouts()):           # under All monitors
+        r.scope, r.text, r.overridden, r.dirty, r.note       # r.scope: (None, workspace)
+    for r in rows(model, setting, hypr.layouts(), monitor):  # under a monitor (its description)
+        r.scope, r.text, r.source, ...                       # r.scope: (monitor, workspace)
     scope_note(setting)   # GLOBAL_ONLY, or None for a per-workspace setting
 
-A row per Workspace override's scope (model.Scope). Its text is "global" while the workspace follows the global value. The
-note says when the workspace doesn't use threecol; the override is saved
+Under All monitors: a row per Workspace override's scope (model.Scope). Its
+text is "global" while the workspace follows the global value; its source is
+None.
+
+Under a monitor: a row per numbered workspace that has a Workspace override
+or a Monitor workspace override on that monitor, scoped (monitor, workspace):
+a named workspace can't have a Monitor workspace override. Its text is the
+value that applies to that workspace on that monitor (model.applies), its
+source where that comes from: this workspace on this monitor, this monitor,
+All monitors (the Workspace override) or global. overridden and dirty are
+about the Monitor workspace override only.
+
+The note says when the workspace doesn't use threecol; the override is saved
 anyway.
 """
 
@@ -13,9 +26,11 @@ from dataclasses import dataclass
 
 from catalogue import Setting
 from hypr import Layouts
-from model import Model, Scope, text_of
+from model import Model, Scope, numbered, text_of
 
 GLOBAL = "global"
+SOURCES = {"monitor workspace": "from this workspace on this monitor", "monitor": "from this monitor",
+           "workspace": "from All monitors", "global": "from global"}
 GLOBAL_ONLY = "Global only: this setting applies to every workspace and can't be set per workspace."
 
 
@@ -26,9 +41,12 @@ class Row:
     overridden: bool
     dirty: bool
     note: str | None
+    source: str | None = None
 
 
-def rows(model: Model, setting: Setting, layouts: Layouts) -> list[Row]:
+def rows(model: Model, setting: Setting, layouts: Layouts, monitor: str | None = None) -> list[Row]:
+    if monitor is not None:
+        return _on_monitor(model, setting, layouts, monitor)
     changed = model.changed_overrides()
     out = []
     for scope in model.scopes():
@@ -37,6 +55,20 @@ def rows(model: Model, setting: Setting, layouts: Layouts) -> list[Row]:
         value = model.override(scope, setting.name)
         out.append(Row(scope, GLOBAL if value is None else text_of(value), value is not None,
                        (scope, setting.name) in changed, _note(scope[1], layouts)))
+    return out
+
+
+def _on_monitor(model: Model, setting: Setting, layouts: Layouts, monitor: str) -> list[Row]:
+    changed = model.changed_overrides()
+    workspaces = [w for m, w in model.scopes() if m in (None, monitor) and w is not None and numbered(w)]
+    out = []
+    for workspace in dict.fromkeys(workspaces):
+        scope = (monitor, workspace)
+        value, source = model.applies(setting.name, monitor, workspace)
+        kind = ("global" if source is None else "workspace" if source[0] is None
+                else "monitor" if source[1] is None else "monitor workspace")
+        out.append(Row(scope, text_of(value), source == scope, (scope, setting.name) in changed,
+                       _note(workspace, layouts), SOURCES[kind]))
     return out
 
 

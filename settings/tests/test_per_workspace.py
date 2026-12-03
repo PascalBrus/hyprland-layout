@@ -55,3 +55,54 @@ def test_global_only_settings_say_so_and_per_workspace_ones_dont():
     assert scope_note(SETTINGS["min_width"]) == GLOBAL_ONLY
     assert scope_note(SETTINGS["wrap.focus"]) == GLOBAL_ONLY
     assert scope_note(SETTINGS["left_width"]) is None
+
+
+# ---- under a monitor ----
+
+LAPTOP, WIDE = "BOE 0x0BCA", "LG ULTRAWIDE"
+
+
+def test_under_a_monitor_the_rows_are_its_numbered_workspaces_each_scoped_to_the_monitor():
+    m = Model(CAT, {}, {(None, "2"): {"left_rows": 0}, (None, "name:web"): {"left_rows": 1},
+                        (LAPTOP, "7"): {"left_rows": 2}, (WIDE, "8"): {"left_rows": 3},
+                        (LAPTOP, None): {"left_rows": 1}, (LAPTOP, "2"): {"right_rows": 1}})
+
+    got = rows(m, SETTINGS["left_rows"], LAYOUTS, LAPTOP)
+
+    assert [r.scope for r in got] == [(LAPTOP, "2"), (LAPTOP, "7")]
+
+
+def test_under_a_monitor_a_row_shows_what_applies_there_and_where_it_comes_from():
+    m = Model(CAT, {"left_rows": 3}, {(None, "1"): {"right_rows": 1}, (None, "2"): {"left_rows": 0},
+                                      (None, "3"): {"left_rows": 0}, (LAPTOP, None): {"left_rows": 1},
+                                      (LAPTOP, "3"): {"left_rows": 2}})
+
+    on_laptop = rows(m, SETTINGS["left_rows"], LAYOUTS, LAPTOP)
+    on_wide = rows(m, SETTINGS["left_rows"], LAYOUTS, WIDE)
+
+    assert [(r.scope[1], r.text, r.source, r.overridden) for r in on_laptop] == [
+        ("1", "1", "from this monitor", False),
+        ("2", "1", "from this monitor", False),
+        ("3", "2", "from this workspace on this monitor", True),
+    ]
+    assert [(r.scope[1], r.text, r.source) for r in on_wide] == [
+        ("1", "3", "from global"), ("2", "0", "from All monitors"), ("3", "0", "from All monitors"),
+    ]
+
+
+def test_under_all_monitors_a_row_has_no_source():
+    m = Model(CAT, {}, {(None, "2"): {"left_rows": 0}})
+
+    [row] = rows(m, SETTINGS["left_rows"], LAYOUTS)
+
+    assert row.source is None
+
+
+def test_under_a_monitor_a_row_is_dirty_only_for_its_monitor_workspace_override():
+    m = Model(CAT, {}, {(None, "2"): {"left_rows": 0}, (None, "5"): {"left_rows": 0}})
+    m.set_override((None, "2"), "left_rows", 1)
+    m.set_override((LAPTOP, "5"), "left_rows", 2)
+
+    got = rows(m, SETTINGS["left_rows"], LAYOUTS, LAPTOP)
+
+    assert [(r.scope, r.dirty) for r in got] == [((LAPTOP, "2"), False), ((LAPTOP, "5"), True)]
