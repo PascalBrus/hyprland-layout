@@ -4,7 +4,9 @@ each listed with what the Save after it changed."""
 import time
 
 from catalogue import load
-from history import KEEP, History
+from history import KEEP, History, changes, parsed
+from keys import Bind
+from model import Model
 import settings_file
 
 CAT = load()
@@ -56,3 +58,60 @@ def test_rotation_orders_by_time_not_by_name(tmp_path):
 
 def test_nothing_kept_yet(tmp_path):
     assert History(tmp_path / "missing").versions() == []
+
+
+def lua(values=None, overrides=None, binds=None):
+    return settings_file.write(CAT, values or {}, overrides, binds)
+
+
+FOCUS_LEFT = 'hl.dsp.focus({ direction = "left" })'
+
+
+def test_a_change_says_the_setting_with_its_old_and_new_value():
+    assert changes(CAT, lua({"left_width": 0.3}), lua({"left_width": 0.25})) == "Left width 0.3 → 0.25"
+
+
+def test_a_workspace_override_and_keys_are_named():
+    before = lua()
+    after = lua(overrides={"2": {"left_rows": 1}}, binds={FOCUS_LEFT: [Bind("SUPER + H", {})]})
+
+    assert changes(CAT, before, after) == "Left Row limit on workspace 2, Focus left keys"
+
+
+def test_more_than_three_changes_are_counted():
+    before = lua()
+    after = lua({"left_width": 0.3, "right_width": 0.3, "step": 0.07, "fill_first": "right"})
+
+    assert changes(CAT, before, after).endswith(" and 1 more")
+
+
+def test_a_save_that_changed_no_setting():
+    assert changes(CAT, lua() + "-- a comment\n", lua()) == "No setting changed"
+
+
+def test_a_restored_version_comes_in_as_unsaved_changes(tmp_path):
+    history = History(tmp_path)
+    history.keep(lua({"left_width": 0.3}, {"2": {"left_rows": 1}}, {FOCUS_LEFT: [Bind("SUPER + H", {})]}))
+    m = Model(CAT, *parsed(CAT, lua({"left_width": 0.4})))  # the file now
+
+    m.take(*parsed(CAT, history.versions()[0].text))
+
+    assert m.dirty
+    assert m.value("left_width") == 0.3
+    assert m.override("2", "left_rows") == 1
+    assert [b.combo for b in m.combos(FOCUS_LEFT)] == ["SUPER + H"]
+    assert m.changed_globals() == {"left_width"}
+
+
+def test_each_kept_version_says_what_the_save_after_it_changed(tmp_path):
+    history = History(tmp_path)
+    history.keep(lua({"left_width": 0.3}), at(3, 1))
+    history.keep(lua({"left_width": 0.35}), at(3, 2))
+    now = lua({"left_width": 0.4})
+
+    saves = history.saves(CAT, now)
+
+    assert [(v.when, said) for v, said in saves] == [
+        ("20261203-100002", "Left width 0.35 → 0.4"),
+        ("20261203-100001", "Left width 0.3 → 0.35"),
+    ]
