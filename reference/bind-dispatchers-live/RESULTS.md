@@ -335,3 +335,13 @@ Also rerun, all PASS: `live98.py` 2/2, `live114.py` 5/5, `live113.py` 7/7, `live
 | `live120.py no_offer_with_hyprland_down` | New (review S3): the installed app started with no Hyprland to reach, a `hyprpm` that lists nothing: the Hyprland-down banner, no plugin-gone offer | PASS |
 
 Also rerun, all PASS: `live113.py` 8/8, `live114.py` 5/5, `live115.py` 7/7, `live116.py` 5/5, `live120.py` 5/5, `live98.py` 2/2.
+
+## #127: saving a Monitor override (2026-12-03)
+
+- Hyprland 0.57.2, nested instance on the outer workspace 9, the main checkout's `build/threecol.so` of 2026-12-02 (#124 changes no plugin code). `live124.py all`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `live124.py description` | `hyprctl monitors all -j`: `WAYLAND-1` and the headless `TEST-1` both have an empty description, so no `desc:` tells them apart | PASS (fallback below) |
+| `live124.py wins` | Fallback: the app's Settings file for a Monitor override on "TEST-1", its `m[desc:TEST-1]` swapped for `m[TEST-1]`. Workspace 9 with three windows: 0.30 / 0.40 / 0.30 on `WAYLAND-1` (its Workspace override); moved to `TEST-1`, 0.15 / 0.70 / 0.15 right after the move and after a window opened and closed there (the Monitor override wins); moved back, 0.30 / 0.40 / 0.30 | PASS |
+| `live124.py verbatim` | The app's Settings file unchanged, with `m[desc:Nobody 0xNONE]`: no config error, and workspace 9 on `TEST-1` keeps its Workspace override | PASS |
