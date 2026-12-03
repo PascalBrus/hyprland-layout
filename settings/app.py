@@ -141,7 +141,7 @@ class Window(Adw.ApplicationWindow):
         except FileNotFoundError:
             first_start = True
         except (OSError, UnicodeDecodeError) as e:
-            unreadable = f"Couldn't read {path.name}, starting from the defaults: {getattr(e, 'strerror', None) or e}"
+            unreadable = f"Couldn't read {path.name}, starting from the defaults: {_why(e)}"
         self.model = Model(self.cat, saved, saved_overrides, saved_binds, saved_unbind)
         # The user's own files are read on every start, for "also set in", the
         # rules' layouts and the binds that clash; their values and binds are
@@ -1070,7 +1070,7 @@ class Window(Adw.ApplicationWindow):
         try:
             toast = self.saving.save(self.path, lua)
         except OSError as e:
-            self.toasts.add_toast(Adw.Toast(title=f"Couldn't save: {e.strerror}", timeout=0))
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't save: {_why(e)}", timeout=0))
             return
         self.model.mark_saved()
         self.offer_undo()
@@ -1150,7 +1150,7 @@ class Window(Adw.ApplicationWindow):
         try:
             toast = self.saving.restore()
         except OSError as e:
-            self.toasts.add_toast(Adw.Toast(title=f"Couldn't restore: {e.strerror}", timeout=0))
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't restore: {_why(e)}", timeout=0))
             return
         self.end_move()
         self.undo_offer = False
@@ -1273,7 +1273,7 @@ class Window(Adw.ApplicationWindow):
         try:
             removed = installer.uninstall(installer.Places(os.environ))
         except OSError as e:
-            self.toasts.add_toast(Adw.Toast(title=f"Couldn't uninstall: {e.strerror or e}", timeout=0))
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't uninstall: {_why(e)}", timeout=0))
             return
         self.uninstalled = True
         self.show_detected()
@@ -1386,7 +1386,7 @@ class Window(Adw.ApplicationWindow):
         try:
             text = path.read_text()
         except (OSError, UnicodeDecodeError) as e:
-            self.toasts.add_toast(Adw.Toast(title=f"Couldn't read it: {getattr(e, 'strerror', None) or e}"))
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't read it: {_why(e)}"))
             return
         self.take_unsaved(text, f"The version from before the Save of {history.shown(history.stamp_of(path.name) or path.name)} is back as"
                                 " unsaved changes")
@@ -1512,7 +1512,7 @@ class Window(Adw.ApplicationWindow):
         try:
             backup = config_locate.add_require(self.entry, self.path, self.state)
         except (OSError, ValueError) as e:
-            self.toasts.add_toast(Adw.Toast(title=f"Couldn't add the line: {getattr(e, 'strerror', None) or e}",
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't add the line: {_why(e)}",
                                             timeout=0))
             return
         self.check_require()
@@ -1589,7 +1589,7 @@ class Window(Adw.ApplicationWindow):
         try:
             config_locate.move_settings(self.entry, self.path, new, require, self.state, edit=edit)
         except (OSError, ValueError) as e:
-            self.toasts.add_toast(Adw.Toast(title=f"Couldn't move it: {getattr(e, 'strerror', None) or e}",
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't move it: {_why(e)}",
                                             timeout=0))
             return False
         self.path = new
@@ -1643,7 +1643,7 @@ def remove_line_dialog(require, state, answer, removed, failed):
         try:
             removed(config_locate.remove_require(require, state))
         except (OSError, ValueError) as e:
-            failed(f"Couldn't remove the line: {getattr(e, 'strerror', None) or e}")
+            failed(f"Couldn't remove the line: {_why(e)}")
     return consent_dialog("Remove the line that loads the Settings file?", body, None if why else remove,
                           "Remove it for me", answer)
 
@@ -1715,6 +1715,11 @@ def uninstall(environ, config: str | None = None) -> int:
     else:
         print("No display to show the consent dialog on, so your config is unchanged: remove the line by hand.")
     return 0
+
+
+def _why(e: Exception) -> str:
+    """An error as a toast says it: an OSError's strerror ("Permission denied"), else its message."""
+    return getattr(e, "strerror", None) or str(e)
 
 
 def _not_applied(value) -> str:
