@@ -214,3 +214,20 @@ The look of the warnings in the window wasn't checked from here: a screenshot ne
 - threecol not loaded (load line taken out, plugin unloaded): `hl.config` does **not** raise. `pcall` returns `true`, and Hyprland lists `unknown config key 'plugin.threecol.<name>'` per key in `hyprctl configerrors` (the error overlay). The rule and bind after it still apply. So `pcall` can't hide a missing plugin; it only stops a Lua error from ending the file.
 
 Rerun with the new file: `live111.py` `reimport` and `real_config` PASS, `first_start` fails only on the Couldn't import dialog's AT-SPI content, as above (its Save, `luac -p` and reload checks pass: Hyprland reports `left_width` 0.25 from the file). `live105.py` 6/6, `live106.py` 4/4, `live108.py` 3/3.
+
+## #122: review fixes on the Settings app (2026-12-03)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from branch `fix/review` (on `settings-app-103` at `73e489d`).
+
+| Check | Seen | Result |
+|---|---|---|
+| `live110.py reimport_closes_the_toast` | A move's "SUPER + Y taken from Focus left · Undo" toast closes on **Re-import from my config**. Failed before the fix | PASS |
+| `live110.py save_waits_for_the_reload` | With `misc.disable_autoreload` on and the Settings file loaded: after a Save drops SUPER + Y, its old bind is still live 2.5 s later; SUPER + Y typed for Focus right then gets no double-bind warning, `hyprctl reload` sends `configreloaded` on socket2, still no warning after it, and Save unbinds and binds SUPER + Y. Before the fix (a fixed 1.5 s wait) the chip warned "Also bound to focus; both run", still did after the reload, and Save wrote no unbind | PASS |
+| `live111.py first_start` | Reads the Couldn't import list from `lua_import.import_config` instead of the dialog (see [README § Dialogs](README.md#dialogs)): the looped rule at `core/workspaces.lua:5` and `stack_width` at `:7`, and the **Couldn't import (2)** button | PASS |
+
+A probe for the dialogs: a bare libadwaita app opening an `Adw.Dialog` or an `Adw.Window` with one row, three times each; the row reached AT-SPI in none of the six runs.
+
+A probe for `hl.unbind`: after `hl.bind("SUPER + K", …)`, `hl.unbind` with `super + k`, `SUPER+K` or `SUPER + k` removes it; `MOD4 + K` doesn't, nor `SHIFT + SUPER + K` for a bind on `SUPER + SHIFT + K`. It ignores case and spaces, not modifier names or order, as `keys.key_string` says.
+
+Also rerun, all PASS: `live109.py` 3/3, `live110.py` 5/5, `live111.py` 3/3, `live112.py` 2/2, `live117.py` 3/3, `live118.py` 2/2 (the new `widths.gif` included), `live108.py` 3/3, `live105.py` 6/6.
