@@ -1,12 +1,18 @@
-"""Where the user's config and the Settings file are.
+"""Where the user's hyprland.lua and the Settings file are, and the require between them.
 
-    entry = config_path(config, os.environ)    # the hyprland.lua import reads
-    path = settings_path(config, os.environ)   # the Settings file
+    found = locate(config, os.environ)     # Located(entry, how): the running Hyprland's hyprland.lua
+    path = settings_file_in(found.entry, lua_import.read(cat, found.entry))
+    req = find_require(lua_import.read(cat, entry, skip=path), path)  # Require, or None
+    req.after                               # file:line of threecol settings or binds after it
+    line = require_line(entry, path)        # require("threecol-settings")
+    why = cant_edit(entry)                  # None, or why only Copy line is offered
+    add_require(entry, path, state_dir(os.environ))           # after the user's consent
+    move_settings(entry, path, new, req, state_dir(os.environ))  # likewise
 
-For now the config is the hyprland.lua given by --config PATH, or the one in
-Hyprland's default config folder, $XDG_CONFIG_HOME/hypr or ~/.config/hypr,
-and the Settings file is threecol-settings.lua next to it. Finding the
-running Hyprland's config and the require come later (#103).
+locate follows Hyprland 0.57.2's own choice of config (hyprland_config); a
+require counts by module name, ~ or absolute path (require_files). Edits to
+the user's files are made in place after a backup, and only after the
+consent dialog, which is the app's.
 """
 
 import os
@@ -339,14 +345,3 @@ def instances(environ, proc=Path("/proc")) -> dict[str, int]:
 
 def _nul_split(data: bytes) -> list[str]:
     return [part.decode(errors="surrogateescape") for part in data.split(b"\0") if part]
-
-
-def config_path(config: str | None, environ) -> Path:
-    if config:
-        return Path(config).absolute()
-    base = environ.get("XDG_CONFIG_HOME") or str(Path(environ.get("HOME") or Path.home()) / ".config")
-    return Path(base) / "hypr" / "hyprland.lua"
-
-
-def settings_path(config: str | None, environ) -> Path:
-    return config_path(config, environ).parent / NAME

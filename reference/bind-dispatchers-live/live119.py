@@ -99,12 +99,12 @@ from pathlib import Path
 settings, config, select, out = sys.argv[1:5]
 sys.path.insert(0, settings)
 import app
-from config_locate import settings_path
+import config_locate
 import os
 from gi.repository import GLib
 from gif_view import GifPicture
 
-a = app.App(settings_path(config, os.environ), select)
+a = app.App(config_locate.locate(config, os.environ), select)
 
 
 def pictures(widget):

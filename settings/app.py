@@ -24,7 +24,7 @@ import hypr  # noqa: E402
 import lua_import  # noqa: E402
 import resolve  # noqa: E402
 import settings_file  # noqa: E402
-from config_locate import config_path, settings_path  # noqa: E402
+import config_locate  # noqa: E402
 from controls import control  # noqa: E402
 from gif_view import gif_view  # noqa: E402
 from keys import CANCEL, DESCRIPTION, FIXED, SWITCHES, ComboError, clicked, recorded  # noqa: E402
@@ -45,11 +45,11 @@ CSS = """
 
 
 class App(Adw.Application):
-    def __init__(self, entry: Path, path: Path, select: str | None = None):
+    def __init__(self, located: config_locate.Located, select: str | None = None):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
-        self.entry = entry
-        self.path = path
+        self.located = located
         self.first = select
+        self.choosing = False  # the file chooser for hyprland.lua shows
 
     def do_startup(self):
         Adw.Application.do_startup(self)
@@ -62,18 +62,51 @@ class App(Adw.Application):
     def do_activate(self):
         # A second launch lands here in the first copy: bring its window forward.
         window = self.props.active_window
-        if window is None:
-            Window(self, self.entry, self.path, self.first).present()
-            return
-        window.present()
-        hypr.focus_window(os.getpid())
+        if window is not None:
+            window.present()
+            hypr.focus_window(os.getpid())
+        elif self.located.entry is not None:
+            self.open_window(self.located.entry, self.located.how)
+        elif not self.choosing:
+            self.choose_config()
+
+    def open_window(self, entry: Path, how: str):
+        found = lua_import.read(catalogue.load(), entry)
+        Window(self, entry, config_locate.settings_file_in(entry, found), how, self.first).present()
+
+    def choose_config(self):
+        """Nothing found, or several Hyprlands and none named: the user points to hyprland.lua."""
+        self.choosing = True
+        self.hold()
+        lua = Gtk.FileFilter(name="Lua files")
+        lua.add_pattern("*.lua")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(lua)
+        dialog = Gtk.FileDialog(title=f"Choose your hyprland.lua ({self.located.how})", filters=filters,
+                                default_filter=lua)
+
+        def chosen(dialog, result):
+            self.choosing = False
+            try:
+                file = dialog.open_finish(result)
+            except GLib.Error:
+                file = None
+            if file is not None and file.get_path():
+                self.open_window(Path(file.get_path()), f"chosen by you ({self.located.how})")
+            self.release()
+
+        dialog.open(None, None, chosen)
 
 
 class Window(Adw.ApplicationWindow):
-    def __init__(self, app: App, entry: Path, path: Path, select: str | None = None):
+    def __init__(self, app: App, entry: Path, path: Path, how: str, select: str | None = None):
         super().__init__(application=app, default_width=1150, default_height=760)
         self.entry = entry
         self.path = path
+        self.how = _confirmed(entry, how)
+        self.state = config_locate.state_dir(os.environ)
+        self.require = None  # the config_locate.Require that loads the Settings file, once checked
+        self.consent = None  # (dialog, what each response does) while the consent dialog shows
         self.cat = catalogue.load()
         saved, saved_overrides, saved_binds, unreadable, first_start = {}, {}, {}, None, False
         # What the saved Settings file unbinds and binds once Hyprland loads it.
@@ -128,6 +161,17 @@ class Window(Adw.ApplicationWindow):
         open_action.connect("activate", lambda _a, name: self.select(self.entries[name.get_string()])
                             if name.get_string() in self.entries else None)
         self.add_action(open_action)
+        # The consent dialog's buttons, also on D-Bus for the live checks: an
+        # Adw dialog's content doesn't reach AT-SPI in the nested session.
+        answer = Gio.SimpleAction.new("consent", GLib.VariantType.new("s"))
+        answer.connect("activate", lambda _a, choice: self.answer(choice.get_string()))
+        self.add_action(answer)
+        move = Gio.SimpleAction.new("move-settings", None)
+        move.connect("activate", lambda *_: self.choose_settings_place())
+        self.add_action(move)
+        move_to = Gio.SimpleAction.new("move-settings-to", GLib.VariantType.new("s"))
+        move_to.connect("activate", lambda _a, where: self.move_settings(Path(where.get_string())))
+        self.add_action(move_to)
 
         self.title = Adw.WindowTitle(title=TITLE)
         header = Adw.HeaderBar(title_widget=self.title)
@@ -148,13 +192,29 @@ class Window(Adw.ApplicationWindow):
         self.couldnt_button.add_css_class("warning")
         self.couldnt_button.connect("clicked", lambda *_: self.show_couldnt())
         header.pack_start(self.couldnt_button)
+        menu = Gio.Menu()
+        menu.append("Move Settings file…", "win.move-settings")
+        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
+
+        # The paths in use, always shown.
+        self.where_label = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE, selectable=True,
+                                     css_classes=["dim-label", "caption"], margin_start=12, margin_end=12,
+                                     margin_top=4, margin_bottom=4)
+        self.require_banner = Adw.Banner(button_label="Add the line…", use_markup=False)
+        self.require_banner.connect("button-clicked", lambda *_: self.ask_to_add())
+        self.after_banner = Adw.Banner(use_markup=False)
 
         self.toasts = Adw.ToastOverlay(child=self._body())
         view = Adw.ToolbarView(content=self.toasts)
         view.add_top_bar(header)
+        view.add_top_bar(self.where_label)
+        view.add_top_bar(self.require_banner)
+        view.add_top_bar(self.after_banner)
         self.set_content(view)
+        self.show_where()
         self.refresh()
         self.show_inspector()
+        self.check_require()
         if unreadable:
             self.toasts.add_toast(Adw.Toast(title=unreadable, timeout=0))
         if first_start:
@@ -884,6 +944,7 @@ class Window(Adw.ApplicationWindow):
     def save(self):
         self.end_move()
         lua = self.settings_lua()
+        first = not self.path.exists()
         try:
             old = self.path.read_text()
         except (OSError, UnicodeDecodeError):
@@ -909,6 +970,10 @@ class Window(Adw.ApplicationWindow):
         self.show_inspector()
         self.refresh()
         self.toasts.add_toast(Adw.Toast(title="Saved"))
+        # The Settings file is written: now the line that loads it, if it's missing.
+        self.check_require()
+        if first and self.require is None:
+            self.ask_to_add()
 
     def after_reload(self):
         """Hyprland loaded its config again: a saved file's binds are live now, so ask for them."""
@@ -947,6 +1012,129 @@ class Window(Adw.ApplicationWindow):
             self.after_reload()
         events.read_line_async(GLib.PRIORITY_DEFAULT, None, self._on_event)
 
+    # ── hyprland.lua and the require ─────────────────────────────────────
+
+    def show_where(self):
+        self.where_label.set_label(f"Config: {self.entry}  ·  Settings file: {self.path}")
+        self.where_label.set_tooltip_text(f"hyprland.lua: {self.how}")
+
+    def check_require(self):
+        """Find the require that loads the Settings file; a banner when it's missing or something comes after it."""
+        found = lua_import.read(self.cat, self.entry, skip=self.path)
+        self.require = config_locate.find_require(found, self.path)
+        self.require_banner.set_title(f"{self.entry.name} doesn't load the Settings file, so Hyprland doesn't use"
+                                      " what you save")
+        self.require_banner.set_revealed(self.require is None and self.path.exists())
+        after = self.require.after if self.require else ()
+        shown = ", ".join(after[:3]) + (f" and {len(after) - 3} more" if len(after) > 3 else "")
+        self.after_banner.set_title("Your config sets threecol settings or binds after the line that loads the"
+                                    f" Settings file, so they win over Save: {shown}")
+        self.after_banner.set_revealed(bool(after))
+
+    def ask_to_add(self):
+        line = config_locate.require_line(self.entry, self.path)
+        why = config_locate.cant_edit(self.entry)
+        body = (f"Hyprland loads the Settings file through one line at the end of {self.entry.resolve()}:\n\n"
+                f"{config_locate.MARKER}\n{line}\n\n")
+        if why:
+            body += f"The app can't add it: {why}. Copy the line and add it by hand."
+        else:
+            body += f"The app adds it for you, after a backup in {self.state}, or you copy it and add it yourself."
+        self.ask("Load the Settings file from your config?", body, f"{config_locate.MARKER}\n{line}",
+                 None if why else self.add_require)
+
+    def add_require(self):
+        try:
+            backup = config_locate.add_require(self.entry, self.path, self.state)
+        except (OSError, ValueError) as e:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't add the line: {getattr(e, 'strerror', None) or e}",
+                                            timeout=0))
+            return
+        self.check_require()
+        self.toasts.add_toast(Adw.Toast(title=f"Added the line to {self.entry.name}; the old file is in {backup}"))
+
+    def ask(self, heading, body, text, act):
+        """The consent dialog: Add it for me (act; None when the app can't) or Copy line (text)."""
+        dialog = Adw.AlertDialog(heading=heading, body=body)
+        dialog.add_response("cancel", "Not now")
+        dialog.add_response("copy", "Copy line")
+        choices = {"copy": lambda: self.copy(text)}
+        if act is not None:
+            dialog.add_response("add", "Add it for me")
+            dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
+            dialog.set_default_response("add")
+            choices["add"] = act
+        dialog.set_close_response("cancel")
+        dialog.connect("response", lambda _d, choice: self.answer(choice))
+        self.consent = (dialog, choices)
+        dialog.present(self)
+
+    def answer(self, choice):
+        if self.consent is None:
+            return
+        (dialog, choices), self.consent = self.consent, None
+        dialog.force_close()
+        if choice in choices:
+            choices[choice]()
+
+    def copy(self, text):
+        self.get_clipboard().set(text)
+        self.toasts.add_toast(Adw.Toast(title="Copied the line"))
+
+    def choose_settings_place(self):
+        lua = Gtk.FileFilter(name="Lua files")
+        lua.add_pattern("*.lua")
+        dialog = Gtk.FileDialog(title=f"Move the Settings file, under {self.entry.parent}",
+                                initial_folder=Gio.File.new_for_path(str(self.path.parent)),
+                                initial_name=self.path.name, default_filter=lua)
+
+        def chosen(dialog, result):
+            try:
+                file = dialog.save_finish(result)
+            except GLib.Error:
+                return
+            if file is not None and file.get_path():
+                self.move_settings(Path(file.get_path()))
+
+        dialog.save(self, None, chosen)
+
+    def move_settings(self, new: Path):
+        """Move the Settings file under hyprland.lua's folder; its require is rewritten with consent."""
+        new = new.absolute()
+        problem = config_locate.place_problem(self.entry, new)
+        if problem:
+            self.toasts.add_toast(Adw.Toast(title=f"Can't put the Settings file there. {problem}.", timeout=0))
+            return
+        if new == self.path:
+            return
+        self.check_require()
+        if self.require is None:
+            self.moved(new, None)  # nothing loads it yet: Save asks for the line
+            return
+        line = config_locate.require_line(self.entry, new)
+        why = config_locate.cant_edit(self.require.file)
+        body = f"The line on {self.require.where} that loads it becomes:\n\n{line}\n\n"
+        if why:
+            body += f"The app can't change it: {why}. Copy the line and change it by hand."
+        else:
+            body += (f"The app changes it in {self.require.file.resolve()} for you, after a backup in {self.state},"
+                     " or you copy it and change it yourself.")
+        require = self.require
+        self.ask(f"Move the Settings file to {new.name}?", body, line,
+                 None if why else lambda: self.moved(new, require))
+
+    def moved(self, new, require):
+        try:
+            config_locate.move_settings(self.entry, self.path, new, require, self.state)
+        except (OSError, ValueError) as e:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't move it: {getattr(e, 'strerror', None) or e}",
+                                            timeout=0))
+            return
+        self.path = new
+        self.show_where()
+        self.check_require()
+        self.toasts.add_toast(Adw.Toast(title=f"Moved the Settings file to {new}"))
+
     def restore(self, old):
         """Put back the file a failed Save truncated, as far as that works."""
         if old is None:
@@ -967,13 +1155,22 @@ def _key(entry):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="threecol-settings", description="Settings for the threecol layout")
     parser.add_argument("--config", metavar="PATH",
-                        help="the hyprland.lua to import from, whose folder holds the Settings file")
+                        help="the hyprland.lua to use instead of the running Hyprland's")
     parser.add_argument("--select", metavar="NAME", help="open on this setting, such as left_rows")
     args = parser.parse_args(argv)
     GLib.set_prgname("threecol-settings")
     GLib.set_application_name(TITLE)
-    return App(config_path(args.config, os.environ), settings_path(args.config, os.environ),
-               args.select).run([sys.argv[0]])
+    return App(config_locate.locate(args.config, os.environ), args.select).run([sys.argv[0]])
+
+
+def _confirmed(entry: Path, how: str) -> str:
+    """`how`, with what Hyprland's own package.path says about hyprland.lua's folder."""
+    folder = config_locate.config_folder(hypr.package_path())
+    if folder is None:
+        return how
+    if folder.resolve() == entry.parent.resolve():
+        return how + ", confirmed by Hyprland"
+    return how + f"; but the running Hyprland loads its config from {folder}"
 
 
 if __name__ == "__main__":
