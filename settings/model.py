@@ -15,6 +15,7 @@ overrides, the combos per Bind target, and what is unsaved.
     m.override(ws, "left_rows")              # 0, or None: follows what is under it
     m.clear_override(ws, "left_rows")        # back to what is under it
     m.scopes(), m.overrides(), m.changed_overrides()
+    m.applies("left_rows", "<description>", "3")  # (value, the Scope it comes from, or None: global)
 
     move = m.add_combo(lua, "super + h")   # ComboError if it doesn't parse
     m.undo_move(move)                      # a Move: taken from another target
@@ -22,6 +23,9 @@ overrides, the combos per Bind target, and what is unsaved.
     m.set_option(lua, 0, "locked", True)   # a switch, or the description
     m.combos(lua), m.binds(), m.keys_text(dispatcher), m.changed_targets()
     m.saved_combos(), m.label(lua), m.unbind()
+
+A Monitor workspace override's workspace is a positive number, and only
+per-workspace settings take overrides, in any scope.
 
 A value differs from its saved one or it doesn't: changing a value back
 makes it clean again; the same goes for a Bind target's combos. A scope
@@ -135,6 +139,18 @@ class Model:
 
     def clear_override(self, scope: Scope, name: str) -> None:
         self._overrides.get(scope, {}).pop(name, None)
+
+    def applies(self, name: str, monitor: str | None = None, workspace: str | None = None):
+        """What applies to the workspace on the monitor, and the scope it comes from (None: global).
+
+        The global value, then (None, workspace), then (monitor, None), then
+        (monitor, workspace), later winning, as Hyprland merges the rules.
+        """
+        found = self._values[name], None
+        for scope in ((None, workspace), (monitor, None), (monitor, workspace)):
+            if scope != (None, None) and (value := self.override(scope, name)) is not None:
+                found = value, scope
+        return found
 
     def overrides(self) -> dict:
         """Scope -> its overrides, for the Settings file: no empty scope."""

@@ -402,6 +402,57 @@ def test_a_scope_names_a_monitor_or_a_workspace():
     assert m.scopes() == []
 
 
+# ---- what applies to workspace W on monitor M ----
+
+def test_what_applies_is_the_global_value_while_no_scope_sets_it():
+    m = Model(CAT, {"left_rows": 2}, {(LAPTOP, None): {"right_rows": 1}})
+
+    assert m.applies("left_rows", LAPTOP, "3") == (2, None)
+
+
+@pytest.mark.parametrize("overrides, want", [
+    ({(None, "3"): 3}, (3, (None, "3"))),
+    ({(LAPTOP, None): 1}, (1, (LAPTOP, None))),
+    ({(None, "3"): 3, (LAPTOP, None): 1}, (1, (LAPTOP, None))),
+    ({(LAPTOP, "3"): 0, (LAPTOP, None): 1}, (0, (LAPTOP, "3"))),
+    ({(None, "3"): 3, (LAPTOP, None): 1, (LAPTOP, "3"): 0}, (0, (LAPTOP, "3"))),
+])
+def test_later_scopes_win_global_then_workspace_then_monitor_then_both(overrides, want):
+    m = Model(CAT, {"left_rows": 2}, {scope: {"left_rows": v} for scope, v in overrides.items()})
+
+    assert m.applies("left_rows", LAPTOP, "3") == want
+
+
+def test_another_monitor_or_workspace_doesnt_apply():
+    m = Model(CAT, {"left_rows": 2}, {(WIDE, None): {"left_rows": 3}, (LAPTOP, "4"): {"left_rows": 0},
+                                      (None, "4"): {"left_rows": 1}})
+
+    assert m.applies("left_rows", LAPTOP, "3") == (2, None)
+
+
+def test_under_all_monitors_only_the_workspace_override_applies():
+    m = Model(CAT, {"left_rows": 2}, {(None, "3"): {"left_rows": 3}, (LAPTOP, None): {"left_rows": 1}})
+
+    assert m.applies("left_rows", None, "3") == (3, (None, "3"))
+    assert m.applies("left_rows", None, "4") == (2, None)
+
+
+def test_on_a_monitor_without_a_workspace_its_monitor_override_applies():
+    m = Model(CAT, {"left_rows": 2}, {(None, "3"): {"left_rows": 3}, (LAPTOP, None): {"left_rows": 1}})
+
+    assert m.applies("left_rows", LAPTOP) == (1, (LAPTOP, None))
+    assert m.applies("left_rows", WIDE) == (2, None)
+
+
+def test_what_applies_follows_unsaved_changes():
+    m = Model(CAT, {"left_rows": 2}, {(LAPTOP, None): {"left_rows": 1}})
+
+    m.clear_override((LAPTOP, None), "left_rows")
+    m.set("left_rows", 3)
+
+    assert m.applies("left_rows", LAPTOP, "3") == (3, None)
+
+
 # ---- import ----
 
 
