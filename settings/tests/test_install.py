@@ -221,3 +221,22 @@ def test_no_python3_at_all_is_named_and_nothing_is_installed(home, tmp_path):
     assert done.returncode != 0
     assert "Python 3.11 or newer" in done.stderr
     assert files(home) == set()
+
+
+def test_without_pygobject_gtk_and_libadwaita_are_named_too(home, without):
+    done = without("gi")  # they can't be checked without it
+
+    assert done.returncode != 0
+    for named in ("PyGObject: Arch package python-gobject,", "GTK 4: Arch package gtk4,",
+                  "libadwaita: Arch package libadwaita,"):
+        assert named in done.stderr
+    assert files(home) == set()
+
+
+def test_without_python_3_11_every_dependency_is_named(home, without):
+    done = without("python")
+
+    assert done.returncode != 0
+    for named in ("Python 3.11 or newer", "PyGObject", "GTK 4", "libadwaita"):
+        assert named in done.stderr
+    assert files(home) == set()

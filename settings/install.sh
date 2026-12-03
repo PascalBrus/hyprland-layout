@@ -23,16 +23,22 @@ elif [ $# -gt 0 ]; then
 fi
 
 # The dependencies, checked as the app loads them: the same python3, not isolated.
+# Each one missing is named; what can't be checked without it is named too.
 missing=
 need() {
     missing="$missing
-  - $1: Arch package $2, or your distro's equivalent"
+  - $1: Arch package $2, or your distro's equivalent${3:+ ($3)}"
 }
 if ! command -v python3 > /dev/null 2>&1 ||
     ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2> /dev/null; then
     need "Python 3.11 or newer" python
+    need "PyGObject" python-gobject "not checked without Python 3.11"
+    need "GTK 4" gtk4 "not checked without Python 3.11"
+    need "libadwaita" libadwaita "not checked without Python 3.11"
 elif ! python3 -c 'import gi' 2> /dev/null; then
     need "PyGObject" python-gobject
+    need "GTK 4" gtk4 "not checked without PyGObject"
+    need "libadwaita" libadwaita "not checked without PyGObject"
 else
     python3 -c 'import gi; gi.require_version("Gtk", "4.0")' 2> /dev/null || need "GTK 4" gtk4
     python3 -c 'import gi; gi.require_version("Adw", "1")' 2> /dev/null || need "libadwaita" libadwaita
