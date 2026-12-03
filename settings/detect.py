@@ -1,7 +1,9 @@
 """Which settings the running threecol build has (#101).
 
-    found = detect(cat, hypr)    # anything with running(), threecol_loaded() and option(), such as hypr.py
+    found = detect(cat, hypr)    # anything with running(), threecol_loaded(), threecol_listed() and option(),
+                                 # such as hypr.py
     found.running, found.loaded  # Hyprland answers; threecol is in its plugin list
+    found.gone                   # threecol neither loaded nor in hyprpm list: the app offers to uninstall
     found.missing                # the settings the build lacks: greyed out in the app
     found.commented(file_has)    # the settings Save writes as commented-out lines
 
@@ -23,6 +25,11 @@ class Detected:
     running: bool
     loaded: bool
     missing: frozenset = frozenset()
+    listed: bool = True  # in hyprpm list; asked only when threecol isn't loaded
+
+    @property
+    def gone(self) -> bool:
+        return not self.loaded and not self.listed
 
     def commented(self, file_has) -> set:
         """What Save writes as commented-out lines; `file_has`: those the Settings file has now."""
@@ -31,8 +38,8 @@ class Detected:
 
 def detect(cat: Catalogue, hypr) -> Detected:
     if not hypr.running():
-        return Detected(running=False, loaded=False)
+        return Detected(running=False, loaded=False, listed=hypr.threecol_listed())
     if not hypr.threecol_loaded():
-        return Detected(running=True, loaded=False)
+        return Detected(running=True, loaded=False, listed=hypr.threecol_listed())
     return Detected(running=True, loaded=True,
                     missing=frozenset(s.name for s in cat.settings if hypr.option(s.name) is None))

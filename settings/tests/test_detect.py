@@ -10,15 +10,20 @@ EVERY = {s.name for s in CAT.settings}
 class FakeHypr:
     """Hyprland as detection asks it: running, plugin list, getoption."""
 
-    def __init__(self, running=True, loaded=True, lacks=()):
-        self.up, self.loaded, self.lacks = running, loaded, set(lacks)
-        self.asked = []
+    def __init__(self, running=True, loaded=True, lacks=(), listed=True):
+        self.up, self.loaded, self.lacks, self.listed = running, loaded, set(lacks), listed
+        self.asked = []  # the options asked for
+        self.hyprpm_asked = False
 
     def running(self):
         return self.up
 
     def threecol_loaded(self):
         return self.up and self.loaded
+
+    def threecol_listed(self):
+        self.hyprpm_asked = True
+        return self.listed
 
     def option(self, name):
         self.asked.append(name)
@@ -64,3 +69,22 @@ def test_the_commented_out_settings_stay_as_the_file_has_them_when_the_build_is_
 
     assert detect(CAT, FakeHypr(loaded=False)).commented(file_has) == file_has
     assert detect(CAT, FakeHypr(running=False)).commented(file_has) == file_has
+
+
+# ---- the plugin gone (#120) ----
+
+def test_threecol_neither_loaded_nor_in_hyprpm_list_is_gone():
+    assert detect(CAT, FakeHypr(loaded=False, listed=False)).gone
+    assert detect(CAT, FakeHypr(running=False, listed=False)).gone
+
+
+def test_threecol_in_hyprpm_list_but_not_loaded_isnt_gone():
+    assert not detect(CAT, FakeHypr(loaded=False, listed=True)).gone
+    assert not detect(CAT, FakeHypr(running=False, listed=True)).gone
+
+
+def test_a_loaded_threecol_isnt_gone_and_hyprpm_isnt_asked():
+    hypr = FakeHypr(listed=False)  # loaded by hand, say, from a build of its own
+
+    assert not detect(CAT, hypr).gone
+    assert not hypr.hyprpm_asked

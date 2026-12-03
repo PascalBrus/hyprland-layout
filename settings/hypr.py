@@ -8,6 +8,7 @@
     hypr.running()               # a Hyprland session hyprctl can reach
     hypr.option("left_rows")     # plugin:threecol:left_rows's live value, or None
     hypr.threecol_loaded()       # hyprctl plugin list names threecol
+    hypr.threecol_listed()       # hyprpm list names threecol: installed with hyprpm
     hypr.package_path()          # Lua's package.path: confirms hyprland.lua's folder
 
     hypr.events_socket()         # socket2, whose lines the app reads
@@ -19,11 +20,13 @@ Each call does nothing outside a Hyprland session or without hyprctl. Tests
 fake this interface (#103): lua_import.import_config takes anything with
 running() and option(), saving.Saving anything with running(),
 autoreload() and config_errors(), and detect.detect anything with
-running(), threecol_loaded() and option(), such as this module.
+running(), threecol_loaded(), threecol_listed() and option(), such as this
+module.
 """
 
 import json
 import os
+import re
 import shutil
 import subprocess
 
@@ -135,6 +138,23 @@ def threecol_loaded() -> bool:
 def threecol_in(reply) -> bool:
     """Whether a hyprctl -j plugin list reply names threecol."""
     return isinstance(reply, list) and any(isinstance(p, dict) and p.get("name") == "threecol" for p in reply)
+
+
+def threecol_listed() -> bool:
+    """Whether `hyprpm list` names threecol, enabled or not; False without hyprpm."""
+    if shutil.which("hyprpm") is None:
+        return False
+    try:
+        out = subprocess.run(["hyprpm", "list"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return threecol_in_hyprpm(out)
+
+
+def threecol_in_hyprpm(text) -> bool:
+    """Whether hyprpm list's output has a "Plugin threecol" line (its colours left out)."""
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", text or "")
+    return any(re.search(r"\bPlugin threecol$", line.strip()) for line in plain.splitlines())
 
 
 def autoreload() -> bool:
