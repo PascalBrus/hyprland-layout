@@ -1,7 +1,7 @@
 """The Save flow with a faked hypr: what Save says, and when (#98)."""
 
 from history import History
-from saving import Saving
+from saving import Saving, outside_edit
 
 
 class FakeHypr:
@@ -209,6 +209,16 @@ def test_the_first_save_has_nothing_to_keep(tmp_path):
     Saving(FakeHypr(path), history).save(path, "first\n")
 
     assert history.versions() == []
+
+
+def test_an_outside_edit_reloads_quietly_with_nothing_unsaved_and_asks_otherwise():
+    assert outside_edit("theirs\n", "known\n", dirty=False) == "reload"
+    assert outside_edit("theirs\n", "known\n", dirty=True) == "ask"
+
+
+def test_the_apps_own_write_and_a_removed_file_are_not_outside_edits():
+    assert outside_edit("known\n", "known\n", dirty=True) is None
+    assert outside_edit(None, "known\n", dirty=False) is None
 
 
 def test_an_outside_edit_kept_out_of_the_app_goes_into_history_on_the_next_save(tmp_path):

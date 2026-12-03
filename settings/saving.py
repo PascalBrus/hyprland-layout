@@ -6,6 +6,7 @@ reload, and sort the errors it lists then.
     flow.waiting                     # "reload": the app waits TIMEOUT s for configreloaded
     toast = flow.reloaded()          # on each configreloaded (socket2)
     toast = flow.timed_out()         # TIMEOUT s after a Save that's still "reload"
+    outside_edit(disk, known, dirty) # the Settings file changed on disk: "reload", "ask" or None
 
 Each returns the toast to show, or None. The app reads the rest from the
 flow: `found` (errors.Sorted) for the banners, `errors` for the menu item.
@@ -96,6 +97,19 @@ class Saving:
         toast = self.save(path, text)
         self.previous = None  # not the file that failed again
         return toast
+
+
+def outside_edit(disk: str | None, known: str | None, dirty: bool) -> str | None:
+    """What the app does when the file on disk reads `disk` and it last knew `known`.
+
+    "reload" takes the file quietly; "ask" offers Reload / Keep mine, since
+    reloading would throw unsaved changes away. The app's own writes read
+    back as `known`, and a file removed or unreadable (None) is left alone:
+    Save writes it again.
+    """
+    if disk is None or disk == known:
+        return None
+    return "ask" if dirty else "reload"
 
 
 def _write(path: Path, text: str) -> None:
