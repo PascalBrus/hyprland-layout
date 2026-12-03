@@ -1,0 +1,66 @@
+"""Which settings the running threecol build has, with a faked hypr (#101)."""
+
+from catalogue import load
+from detect import Detected, detect
+
+CAT = load()
+EVERY = {s.name for s in CAT.settings}
+
+
+class FakeHypr:
+    """Hyprland as detection asks it: running, plugin list, getoption."""
+
+    def __init__(self, running=True, loaded=True, lacks=()):
+        self.up, self.loaded, self.lacks = running, loaded, set(lacks)
+        self.asked = []
+
+    def running(self):
+        return self.up
+
+    def threecol_loaded(self):
+        return self.up and self.loaded
+
+    def option(self, name):
+        self.asked.append(name)
+        if not self.up or not self.loaded or name in self.lacks:
+            return None  # "no such option"
+        return 1
+
+
+def test_an_option_the_build_lacks_is_missing():
+    found = detect(CAT, FakeHypr(lacks={"step", "wrap.cycle_next"}))
+
+    assert found == Detected(running=True, loaded=True, missing=frozenset({"step", "wrap.cycle_next"}))
+
+
+def test_a_build_with_every_option_misses_none():
+    hypr = FakeHypr()
+
+    assert detect(CAT, hypr).missing == frozenset()
+    assert set(hypr.asked) == EVERY  # each setting is asked for
+
+
+def test_threecol_not_loaded_greys_nothing_out():
+    found = detect(CAT, FakeHypr(loaded=False))
+
+    assert found == Detected(running=True, loaded=False, missing=frozenset())
+
+
+def test_hyprland_down_greys_nothing_out_and_asks_for_no_option():
+    hypr = FakeHypr(running=False)
+
+    assert detect(CAT, hypr) == Detected(running=False, loaded=False, missing=frozenset())
+    assert hypr.asked == []
+
+
+def test_the_commented_out_settings_follow_the_build_when_it_is_known():
+    found = detect(CAT, FakeHypr(lacks={"step"}))
+
+    assert found.commented({"wrap.swap"}) == {"step"}  # wrap.swap is back: written as a setting again
+
+
+def test_the_commented_out_settings_stay_as_the_file_has_them_when_the_build_is_unknown():
+    file_has = {"step", "wrap.swap"}
+
+    assert detect(CAT, FakeHypr(loaded=False)).commented(file_has) == file_has
+    assert detect(CAT, FakeHypr(running=False)).commented(file_has) == file_has

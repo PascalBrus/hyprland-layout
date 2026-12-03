@@ -7,6 +7,7 @@
 
     hypr.running()               # a Hyprland session hyprctl can reach
     hypr.option("left_rows")     # plugin:threecol:left_rows's live value, or None
+    hypr.threecol_loaded()       # hyprctl plugin list names threecol
     hypr.package_path()          # Lua's package.path: confirms hyprland.lua's folder
 
     hypr.events_socket()         # socket2, whose lines the app reads
@@ -16,8 +17,9 @@
 
 Each call does nothing outside a Hyprland session or without hyprctl. Tests
 fake this interface (#103): lua_import.import_config takes anything with
-running() and option(), and saving.Saving anything with running(),
-autoreload() and config_errors(), such as this module.
+running() and option(), saving.Saving anything with running(),
+autoreload() and config_errors(), and detect.detect anything with
+running(), threecol_loaded() and option(), such as this module.
 """
 
 import json
@@ -123,6 +125,16 @@ def option_value(reply):
             value = reply[kind]
             return "unlimited" if kind == "int" and value == UNLIMITED_SETTING else value
     return None
+
+
+def threecol_loaded() -> bool:
+    """Whether `hyprctl plugin list` names threecol; False outside a Hyprland session."""
+    return threecol_in(_json("plugin", "list"))
+
+
+def threecol_in(reply) -> bool:
+    """Whether a hyprctl -j plugin list reply names threecol."""
+    return isinstance(reply, list) and any(isinstance(p, dict) and p.get("name") == "threecol" for p in reply)
 
 
 def autoreload() -> bool:

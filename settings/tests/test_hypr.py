@@ -135,3 +135,17 @@ def test_a_config_reload_is_the_configreloaded_event():
     assert reloaded("configreloaded>>\n")
     assert not reloaded("workspace>>2")
     assert not reloaded("configreloadedx>>")
+
+
+# ── which threecol build runs (#101) ─────────────────────────────────────
+
+from hypr import threecol_in  # noqa: E402
+
+
+def test_threecol_is_loaded_when_the_plugin_list_names_it():
+    # As hyprctl -j plugin list gives it on 0.57.2.
+    assert threecol_in([{"name": "threecol", "author": "Pascal B.", "handle": "55fd14b7c060",
+                         "version": "0.1.0", "description": "A three-zone tiling layout"}])
+    assert not threecol_in([{"name": "hyprexpo", "version": "0.1"}])
+    assert not threecol_in([])
+    assert not threecol_in(None)  # no plugins, or no Hyprland: not a JSON list
