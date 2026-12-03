@@ -11,6 +11,7 @@ running it.
 import argparse
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import gi
@@ -124,7 +125,7 @@ class Window(Adw.ApplicationWindow):
         self.state = config_locate.state_dir(os.environ)
         self.require = None  # the config_locate.Require that loads the Settings file, once checked
         self.uninstalled = False  # by the plugin-gone offer: the window stays until closed
-        self.consent = None  # (dialog, what each response does) while the consent dialog shows
+        self.consent = None  # the Consent while a dialog answered through answer() shows
         self.cat = catalogue.load()
         saved, saved_overrides, saved_binds, unreadable, first_start = {}, {}, {}, None, False
         # What the saved Settings file unbinds and binds once Hyprland loads it.
@@ -1093,7 +1094,7 @@ class Window(Adw.ApplicationWindow):
         if self.events is None:
             self.after_reload()
         self.stop_waiting()
-        if self.saving.waiting == "reload":
+        if self.saving.waiting == saving.Waiting.RELOAD:
             self.timer = GLib.timeout_add_seconds(saving.TIMEOUT, self.on_timeout)
         self.layouts = hypr.layouts(self.rules)
         self.show_inspector()
@@ -1261,7 +1262,7 @@ class Window(Adw.ApplicationWindow):
         dialog.set_response_appearance("uninstall", Adw.ResponseAppearance.DESTRUCTIVE)
         dialog.set_close_response("cancel")
         dialog.connect("response", lambda _d, choice: self.answer(choice))
-        self.consent = (dialog, {"uninstall": self.uninstall})
+        self.consent = Consent(dialog, {"uninstall": self.uninstall})
         dialog.present(self)
 
     def uninstall(self):
@@ -1281,12 +1282,11 @@ class Window(Adw.ApplicationWindow):
         def removed_line(backup):
             self.check_require()
             self.toasts.add_toast(Adw.Toast(title=f"Removed the line; the old file is in {backup}"))
-        dialog, choices = remove_line_dialog(self.require, self.state, self.answer, removed_line,
-                                             lambda why: self.toasts.add_toast(Adw.Toast(title=why, timeout=0)))
+        self.consent = remove_line_dialog(self.require, self.state, self.answer, removed_line,
+                                          lambda why: self.toasts.add_toast(Adw.Toast(title=why, timeout=0)))
         line = self.require.call
-        choices["copy"] = lambda: self.copy(line)
-        self.consent = (dialog, choices)
-        dialog.present(self)
+        self.consent.choices["copy"] = lambda: self.copy(line)
+        self.consent.dialog.present(self)
 
     def show_about(self):
         commit = installer.stamp(HERE)
@@ -1421,7 +1421,7 @@ class Window(Adw.ApplicationWindow):
         if what is None:
             return
         self.known = disk
-        if what == "reload":
+        if what == saving.Outside.RELOAD:
             self.take_saved(disk)
             self.toasts.add_toast(Adw.Toast(title=f"{self.path.name} changed outside the app; loaded it"))
         else:
@@ -1460,7 +1460,7 @@ class Window(Adw.ApplicationWindow):
         dialog.set_close_response("cancel")
         dialog.connect("response", lambda _d, choice: self.answer(choice))
         # Through answer(), like the consent dialog, so win.consent answers it too.
-        self.consent = (dialog, {"save": self.save_and_close, "discard": self.discard_and_close})
+        self.consent = Consent(dialog, {"save": self.save_and_close, "discard": self.discard_and_close})
         dialog.present(self)
         return True
 
@@ -1515,18 +1515,14 @@ class Window(Adw.ApplicationWindow):
 
         Copy line runs `copy` first, when given, and copies the line only once it returns True.
         """
-        dialog, choices = consent_dialog(heading, body, act, act_label, self.answer)
-        choices["copy"] = lambda: (copy is None or copy()) and self.copy(text)
-        self.consent = (dialog, choices)
-        dialog.present(self)
+        self.consent = consent_dialog(heading, body, act, act_label, self.answer)
+        self.consent.choices["copy"] = lambda: (copy is None or copy()) and self.copy(text)
+        self.consent.dialog.present(self)
 
     def answer(self, choice):
-        if self.consent is None:
-            return
-        (dialog, choices), self.consent = self.consent, None
-        dialog.force_close()
-        if choice in choices:
-            choices[choice]()
+        if self.consent is not None:
+            consent, self.consent = self.consent, None
+            consent.answer(choice)
 
     def copy(self, text, toast="Copied the line"):
         self.get_clipboard().set(text)
@@ -1605,12 +1601,24 @@ def _installed_copy() -> bool:
     return installer.installed(where) and where.share.resolve() == HERE
 
 
-def consent_dialog(heading, body, act, act_label, answer):
+@dataclass
+class Consent:
+    """A dialog that shows, and what each of its responses does."""
+    dialog: Adw.AlertDialog
+    choices: dict  # response -> what it does
+
+    def answer(self, choice: str):
+        self.dialog.force_close()
+        if choice in self.choices:
+            self.choices[choice]()
+
+
+def consent_dialog(heading, body, act, act_label, answer) -> Consent:
     """An Adw.AlertDialog with Not now, Copy line and, when `act` isn't None, `act_label`.
 
-    Returns the dialog and {response: what it does}, without "copy" (the
-    caller's). Every response goes through `answer(response)`, which is also
-    what the consent action calls for the live checks.
+    Its choices leave out "copy" (the caller's). Every response goes through
+    `answer(response)`, which is also what the consent action calls for the
+    live checks.
     """
     dialog = Adw.AlertDialog(heading=heading, body=body)
     dialog.add_response("cancel", "Not now")
@@ -1623,10 +1631,10 @@ def consent_dialog(heading, body, act, act_label, answer):
         choices["add"] = act
     dialog.set_close_response("cancel")
     dialog.connect("response", lambda _d, choice: answer(choice))
-    return dialog, choices
+    return Consent(dialog, choices)
 
 
-def remove_line_dialog(require, state, answer, removed, failed):
+def remove_line_dialog(require, state, answer, removed, failed) -> Consent:
     """The consent dialog that offers to remove the require on uninstall (#96)."""
     why = config_locate.cant_edit(require.file)
     body = (f"{require.where} loads the Settings file, which stays, with:\n\n{config_locate.MARKER}\n"
@@ -1649,7 +1657,8 @@ class Uninstaller(Adw.Application):
     def __init__(self, require, state):
         super().__init__(application_id=APP_ID + ".Uninstall", flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
         self.require, self.state = require, state
-        self.consent = None
+        self.consent = None  # the Consent while its dialog shows
+        self.asked = False  # it showed: a second activation doesn't show it again
         self.copied = False
         # Its responses, also on D-Bus for the live checks (README § Dialogs).
         answer = Gio.SimpleAction.new("consent", GLib.VariantType.new("s"))
@@ -1657,24 +1666,22 @@ class Uninstaller(Adw.Application):
         self.add_action(answer)
 
     def do_activate(self):
-        if self.consent is not None:
+        if self.asked:
             return
+        self.asked = True
         self.hold()
         line = self.require.call
-        dialog, choices = remove_line_dialog(self.require, self.state, self.answer,
-                                             lambda backup: print(f"Removed the line; the old file is in {backup}"),
-                                             lambda why: print(why, file=sys.stderr))
-        choices["copy"] = lambda: self.copy(line)
-        self.consent = (dialog, choices)
-        dialog.present(None)
+        self.consent = remove_line_dialog(self.require, self.state, self.answer,
+                                          lambda backup: print(f"Removed the line; the old file is in {backup}"),
+                                          lambda why: print(why, file=sys.stderr))
+        self.consent.choices["copy"] = lambda: self.copy(line)
+        self.consent.dialog.present(None)
 
     def answer(self, choice):
-        if self.consent is None or self.consent[0] is None:
+        if self.consent is None:
             return
-        (dialog, choices), self.consent = self.consent, (None, {})
-        dialog.force_close()
-        if choice in choices:
-            choices[choice]()
+        consent, self.consent = self.consent, None
+        consent.answer(choice)
         if not self.copied:
             self.release()
 

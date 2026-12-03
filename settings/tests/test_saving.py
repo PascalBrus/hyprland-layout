@@ -1,7 +1,7 @@
 """The Save flow with a faked hypr: what Save says, and when (#98)."""
 
 from history import History
-from saving import Saving, outside_edit
+from saving import Outside, Saving, Waiting, outside_edit
 
 
 class FakeHypr:
@@ -33,7 +33,7 @@ def test_saved_once_hyprland_reloads(tmp_path):
 
     assert flow.save(path, "new\n") is None  # nothing to say before the reload
     assert path.read_text() == "new\n"
-    assert flow.waiting == "reload"
+    assert flow.waiting == Waiting.RELOAD
     assert flow.reloaded() == "Saved"
     assert flow.waiting is None
     assert hypr.read_while[-2:] == ["old\n", "new\n"]  # the errors before Save were read before writing
@@ -78,7 +78,7 @@ def test_a_save_no_require_loads_yet_says_so_once(tmp_path):
     flow.save(path, "new\n")
 
     assert flow.unloaded() == "Saved, but your config doesn't load the Settings file yet"
-    assert flow.waiting == "reload"  # adding the line reloads, and that reload still sorts
+    assert flow.waiting == Waiting.RELOAD  # adding the line reloads, and that reload still sorts
     assert flow.unloaded() is None  # once
 
 
@@ -138,7 +138,7 @@ def test_autoreload_off_waits_for_any_reload_with_no_timeout(tmp_path):
 
     assert flow.save(path, "one\n") == "Saved, not applied yet"
     assert flow.unapplied
-    assert flow.waiting == "apply"
+    assert flow.waiting == Waiting.APPLY
     hypr.errors = [MINE, MY_BINDS]  # from an edit of the user's between the Saves
     assert flow.save(path, "two\n") == "Saved, not applied yet"
     assert flow.timed_out() is None
@@ -167,7 +167,7 @@ def test_autoreload_is_read_at_start_and_after_each_reload(tmp_path):
     assert flow.save(path, "one\n") == "Saved, not applied yet"
     flow.reloaded()
     assert flow.save(path, "two\n") is None
-    assert flow.waiting == "reload"
+    assert flow.waiting == Waiting.RELOAD
 
 
 def test_a_reload_no_save_waits_for_updates_only_the_error_list(tmp_path):
@@ -215,7 +215,7 @@ def test_restore_previous_save_puts_the_earlier_file_back_and_waits_again(tmp_pa
     assert flow.previous == "good\n"
     assert flow.restore() is None
     assert path.read_text() == "good\n"
-    assert flow.waiting == "reload"
+    assert flow.waiting == Waiting.RELOAD
     hypr.errors = []
     assert flow.reloaded() == "Saved"
     assert flow.found.settings_file == ()
@@ -251,8 +251,8 @@ def test_the_first_save_has_nothing_to_keep(tmp_path):
 
 
 def test_an_outside_edit_reloads_quietly_with_nothing_unsaved_and_asks_otherwise():
-    assert outside_edit("theirs\n", "known\n", dirty=False) == "reload"
-    assert outside_edit("theirs\n", "known\n", dirty=True) == "ask"
+    assert outside_edit("theirs\n", "known\n", dirty=False) == Outside.RELOAD
+    assert outside_edit("theirs\n", "known\n", dirty=True) == Outside.ASK
 
 
 def test_the_apps_own_write_and_a_removed_file_are_not_outside_edits():
