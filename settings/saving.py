@@ -1,7 +1,7 @@
 """The Save flow (#98): write the Settings file in place, wait for Hyprland's
 reload, and sort the errors it lists then.
 
-    flow = Saving(hypr)              # anything with running(), autoreload(), config_errors()
+    flow = Saving(hypr, history)     # hypr: anything with running(), autoreload(), config_errors()
     toast = flow.save(path, text)    # OSError if it can't be written
     flow.waiting                     # "reload": the app waits TIMEOUT s for configreloaded
     toast = flow.reloaded()          # on each configreloaded (socket2)
@@ -23,8 +23,9 @@ TIMEOUT = 3  # seconds to wait for configreloaded with autoreload on
 
 
 class Saving:
-    def __init__(self, hypr):
+    def __init__(self, hypr, history=None):
         self.hypr = hypr
+        self.history = history  # a history.History: the file before each Save that changes it
         self.autoreload = hypr.autoreload()  # misc.disable_autoreload is off
         self.errors = hypr.config_errors()  # Hyprland's list now: the menu item
         # What Hyprland is to do with the last Save: "reload" within TIMEOUT s,
@@ -50,6 +51,8 @@ class Saving:
         except (OSError, UnicodeDecodeError):
             old = None
         path.parent.mkdir(parents=True, exist_ok=True)
+        if self.history is not None and old is not None and old != text:
+            self.history.keep(old)
         try:
             _write(path, text)
         except OSError:

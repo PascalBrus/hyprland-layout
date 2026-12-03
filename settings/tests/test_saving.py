@@ -1,5 +1,6 @@
 """The Save flow with a faked hypr: what Save says, and when (#98)."""
 
+from history import History
 from saving import Saving
 
 
@@ -187,3 +188,37 @@ def test_nothing_to_restore_after_the_first_save(tmp_path):
     flow.save(path, "first\n")
 
     assert flow.previous is None
+
+
+def test_a_save_that_changes_the_file_keeps_the_old_one_in_history(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    path.write_text("old\n")
+    history = History(tmp_path / "history")
+    flow = Saving(FakeHypr(path), history)
+
+    flow.save(path, "new\n")
+    flow.save(path, "new\n")  # nothing changes: nothing kept
+
+    assert [v.text for v in history.versions()] == ["old\n"]
+
+
+def test_the_first_save_has_nothing_to_keep(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    history = History(tmp_path / "history")
+
+    Saving(FakeHypr(path), history).save(path, "first\n")
+
+    assert history.versions() == []
+
+
+def test_an_outside_edit_kept_out_of_the_app_goes_into_history_on_the_next_save(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    path.write_text("saved by the app\n")
+    history = History(tmp_path / "history")
+    flow = Saving(FakeHypr(path), history)
+    path.write_text("edited outside\n")  # Keep mine: the app keeps its own changes
+
+    flow.save(path, "mine\n")
+
+    assert [v.text for v in history.versions()] == ["edited outside\n"]
+    assert path.read_text() == "mine\n"
