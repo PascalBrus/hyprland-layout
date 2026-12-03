@@ -126,6 +126,24 @@ def spin_value(app):
 
 # ---- checks ----
 
+def imported_couldnt():
+    """The Couldn't import list the app's import gives for CONFIG, with the nested instance's live values."""
+    sys.path.insert(0, os.path.join(n.REPO, "settings"))
+    import catalogue, hypr, lua_import
+
+    class Nested:
+        def running(self):
+            return True
+
+        def option(self, name):
+            try:
+                return hypr.option_value(option(name.replace(".", ":")))
+            except ValueError:  # "no such option" isn't JSON
+                return None
+
+    return lua_import.import_config(catalogue.load(), CONFIG, Nested(), skip=FILE).couldnt
+
+
 @check
 def first_start():
     """No Settings file: values from Hyprland, overrides and file:line from the files, Couldn't import listed."""
@@ -145,26 +163,16 @@ def first_start():
     app = launch(CONFIG, "step")
     couldnt = [b for b in find(app, role(Atspi.Role.BUTTON)) if b.get_name().startswith("Couldn't import")]
     expect([b.get_name() for b in couldnt] == ["Couldn't import (2)"], f"{[b.get_name() for b in couldnt]}")
-    if couldnt:
-        press(couldnt[0])
-        got = []
-        for _ in range(20):
-            # Only the dialog's own subtree: a walk over the whole app can lose a
-            # subtree to an AT-SPI timeout (find() skips it), and a root read
-            # before the dialog opened doesn't list it.
-            time.sleep(0.5)
-            dialogs = [d for d in find(app105.root(), role(Atspi.Role.DIALOG))]
-            got = [x for d in dialogs for x in labels(d)]
-            if "core/workspaces.lua:5" in got:
-                break
-        # After the #107/#108/#117 merge, no Adw.Dialog's content (the Settings
-        # file preview's included) reached AT-SPI; on bec9ddd these rows did.
-        expect("Couldn't import" in got, "the dialog's content isn't on AT-SPI, not even its title")
-        for want in ("hl.workspace_rule with layout_opts in a loop", "core/workspaces.lua:5",
-                     "unknown layout_opts key stack_width (workspace 3)", "core/workspaces.lua:7"):
-            expect(want in got, f"the Couldn't import list lacks {want!r}")
-        quit_app()
-        app = launch(CONFIG, "left_width")
+    # The dialog's rows aren't read: in the nested session no Adw.Dialog's (or
+    # Adw.Window's) content reaches AT-SPI, not even in a bare libadwaita app
+    # (README.md, Dialogs). The same list, from the app's own import of these
+    # files, gives the rows the button counts.
+    got = [(p.what, p.where) for p in imported_couldnt()]
+    expect(got == [("hl.workspace_rule with layout_opts in a loop", "core/workspaces.lua:5"),
+                   ("unknown layout_opts key stack_width (workspace 3)", "core/workspaces.lua:7")],
+           f"the Couldn't import list: {got}")
+    quit_app()
+    app = launch(CONFIG, "left_width")
     expect(not os.path.exists(FILE), "a Settings file appeared before Save")
 
     # Back to the default: still written, so it wins over core/general.lua.
