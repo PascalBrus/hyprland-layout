@@ -185,12 +185,16 @@ def add_require(entry: Path, settings: Path, state: Path) -> Path:
     return backup
 
 
-def move_settings(entry: Path, old: Path, new: Path, require: Require | None, state: Path) -> Path | None:
+def move_settings(entry: Path, old: Path, new: Path, require: Require | None, state: Path,
+                  edit: bool = True) -> Path | None:
     """Move the Settings file from `old` to `new` and point its require there.
 
     The new file is written first, then the require (any, even a
     hand-written one, wherever it is) is rewritten in place after a backup,
-    which is returned, then the old file is removed.
+    which is returned, then the old file is removed. With `edit` False
+    (Copy line) the require is left to the user, so the old file stays
+    while it still loads it: a missing file would stop Hyprland reading
+    the rest of the config.
     """
     line = require_line(entry, new)
     text = Path(old).read_text() if Path(old).exists() else None
@@ -199,9 +203,9 @@ def move_settings(entry: Path, old: Path, new: Path, require: Require | None, st
         with open(new, "w") as f:
             f.write(text)
     backup = None
-    if require is not None:
+    if require is not None and edit:
         backup = rewrite_require(require, line, state)
-    if text is not None:
+    if text is not None and (edit or require is None):
         Path(old).unlink()
     return backup
 

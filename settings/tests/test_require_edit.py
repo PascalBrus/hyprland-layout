@@ -102,6 +102,20 @@ def test_moving_rewrites_the_require_where_it_is_and_by_path_too(hypr, tmp_path)
     assert (hypr.parent / "last.lua").read_text() == f'{MARKER}\nrequire("moved")\n'
 
 
+def test_moving_to_copy_the_line_writes_the_new_file_and_keeps_the_old_one_its_require_loads(hypr, tmp_path):
+    old, new = hypr.parent / "threecol-settings.lua", hypr.parent / "app" / "threecol.lua"
+    old.write_text("-- the settings\n")
+    hypr.write_text('require("threecol-settings")\n')
+    req = find_require(read(load(), hypr, skip=old), old)
+
+    backup = move_settings(hypr, old, new, req, tmp_path / "state", edit=False)
+
+    assert backup is None
+    assert new.read_text() == "-- the settings\n"  # the copied line loads a file that is there
+    assert old.read_text() == "-- the settings\n"  # the require still loads it until the user changes it
+    assert hypr.read_text() == 'require("threecol-settings")\n'
+
+
 def test_moving_without_a_require_moves_only_the_file(hypr, tmp_path):
     old, new = hypr.parent / "threecol-settings.lua", hypr.parent / "moved.lua"
     old.write_text("-- the settings\n")

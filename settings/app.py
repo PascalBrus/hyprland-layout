@@ -1518,10 +1518,13 @@ class Window(Adw.ApplicationWindow):
         self.check_require()
         self.toasts.add_toast(Adw.Toast(title=f"Added the line to {self.entry.name}; the old file is in {backup}"))
 
-    def ask(self, heading, body, text, act, act_label="Add it for me"):
-        """The consent dialog: Add it for me (act; None when the app can't) or Copy line (text)."""
+    def ask(self, heading, body, text, act, act_label="Add it for me", copy=None):
+        """The consent dialog: Add it for me (act; None when the app can't) or Copy line (text).
+
+        Copy line runs `copy` first, when given, and copies the line only once it returns True.
+        """
         dialog, choices = consent_dialog(heading, body, act, act_label, self.answer)
-        choices["copy"] = lambda: self.copy(text)
+        choices["copy"] = lambda: (copy is None or copy()) and self.copy(text)
         self.consent = (dialog, choices)
         dialog.present(self)
 
@@ -1575,22 +1578,27 @@ class Window(Adw.ApplicationWindow):
         else:
             body += (f"The app changes it in {self.require.file.resolve()} for you, after a backup in {self.state},"
                      " or you copy it and change it yourself.")
+        body += f" Copy line writes the Settings file to {new} too, and keeps {self.path.name} until the line changes."
         require = self.require
         self.ask(f"Move the Settings file to {new.name}?", body, line,
-                 None if why else lambda: self.settings_moved(new, require))
+                 None if why else lambda: self.settings_moved(new, require),
+                 copy=lambda: self.settings_moved(new, require, edit=False))
 
-    def settings_moved(self, new, require):
+    def settings_moved(self, new, require, edit=True) -> bool:
+        """Move the Settings file to `new`; with `edit` False (Copy line) its require is the user's to change."""
         try:
-            config_locate.move_settings(self.entry, self.path, new, require, self.state)
+            config_locate.move_settings(self.entry, self.path, new, require, self.state, edit=edit)
         except (OSError, ValueError) as e:
             self.toasts.add_toast(Adw.Toast(title=f"Couldn't move it: {getattr(e, 'strerror', None) or e}",
                                             timeout=0))
-            return
+            return False
         self.path = new
         self.watch_file()
         self.show_where()
         self.check_require()
-        self.toasts.add_toast(Adw.Toast(title=f"Moved the Settings file to {new}"))
+        if edit:  # else the Copied the line toast follows
+            self.toasts.add_toast(Adw.Toast(title=f"Moved the Settings file to {new}"))
+        return True
 
 
 def _installed_copy() -> bool:
