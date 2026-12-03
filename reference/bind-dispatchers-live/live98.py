@@ -42,11 +42,11 @@ def check(fn):
 # ---- the app and the files ----
 
 def launch(select="left_width", env=""):
-    """Start the app with no --config (or `env`'s), animations off as in live113.py, on `select`."""
+    """Start the app with no --config, animations off as in live113.py, on `select`; `env` holds env options."""
     os.makedirs(os.path.join(l13.GTK_CONFIG, "gtk-4.0"), exist_ok=True)
     with open(os.path.join(l13.GTK_CONFIG, "gtk-4.0", "settings.ini"), "w") as f:
         f.write("[Settings]\ngtk-enable-animations=0\n")
-    command = (f"env GDK_DEBUG=no-portals XDG_CONFIG_HOME={l13.GTK_CONFIG} {env} "
+    command = (f"env {env} GDK_DEBUG=no-portals XDG_CONFIG_HOME={l13.GTK_CONFIG} "
                f"python3 {APP} --select {select} >> {l13.LOG} 2>&1")
     n.d(f"hl.dsp.exec_cmd('{command}', {{ workspace = '1 silent' }})")
     for _ in range(100):

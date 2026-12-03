@@ -131,7 +131,10 @@ def autoreload() -> bool:
 
 
 def config_errors() -> list[str]:
-    """`hyprctl -j configerrors`, without its "" entries: the error overlay's list. Never `hyprctl eval`, which wipes it."""
+    """`hyprctl -j configerrors` without its "" entries: the error overlay's list.
+
+    Never `hyprctl eval`, which wipes it (#98).
+    """
     return errors.listed(_json("configerrors"))
 
 

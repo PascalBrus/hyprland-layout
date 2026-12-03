@@ -180,10 +180,6 @@ class Window(Adw.ApplicationWindow):
         move_to = Gio.SimpleAction.new("move-settings-to", GLib.VariantType.new("s"))
         move_to.connect("activate", lambda _a, where: self.move_settings(Path(where.get_string())))
         self.add_action(move_to)
-        # Restore previous save (the red banner's button) and the error list, also on D-Bus for the live checks.
-        restore = Gio.SimpleAction.new("restore-previous", None)
-        restore.connect("activate", lambda *_: self.restore_previous())
-        self.add_action(restore)
         config_errors = Gio.SimpleAction.new("config-errors", None)
         config_errors.connect("activate", lambda *_: self.show_config_errors())
         self.add_action(config_errors)
