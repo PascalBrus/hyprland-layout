@@ -46,8 +46,20 @@ def test_option_value_reads_getoption_replies():
     assert option_value({"option": "plugin:threecol:right_rows", "int": -9223372036854775808, "set": False}) \
         == "unlimited"
     assert option_value({"option": "plugin:threecol:fill_first", "str": "left", "set": False}) == "left"
-    assert option_value({"option": "plugin:threecol:wrap.focus", "bool": False, "set": True}) is False
+    assert option_value({"option": "plugin:threecol:wrap:focus", "bool": False, "set": True}) is False
     assert option_value(None) is None  # "no such option" isn't JSON: the build lacks it
+
+
+def test_option_asks_for_a_dotted_name_with_colons(monkeypatch):
+    # The plugin registers plugin:threecol:wrap:focus (src/plugin/Config.cpp);
+    # the Catalogue names it wrap.focus.
+    import hypr
+    asked = []
+    monkeypatch.setattr(hypr, "_json", lambda *args: asked.append(args) or {"bool": True})
+
+    assert hypr.option("wrap.focus") is True
+    assert hypr.option("left_rows") is True
+    assert asked == [("getoption", "plugin:threecol:wrap:focus"), ("getoption", "plugin:threecol:left_rows")]
 
 
 # ── Record mode ──────────────────────────────────────────────────────────

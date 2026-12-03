@@ -99,8 +99,12 @@ def running() -> bool:
 
 
 def option(name: str):
-    """plugin:threecol:<name>'s live value in Catalogue form; None if the build lacks it."""
-    return option_value(_json("getoption", f"plugin:threecol:{name}"))
+    """plugin:threecol:<name>'s live value in Catalogue form; None if the build lacks it.
+
+    A Catalogue name's dots are colons in Hyprland's: wrap.focus is
+    plugin:threecol:wrap:focus.
+    """
+    return option_value(_json("getoption", "plugin:threecol:" + name.replace(".", ":")))
 
 
 def option_value(reply):
