@@ -140,15 +140,17 @@ def threecol_in(reply) -> bool:
     return isinstance(reply, list) and any(isinstance(p, dict) and p.get("name") == "threecol" for p in reply)
 
 
-def threecol_listed() -> bool:
-    """Whether `hyprpm list` names threecol, enabled or not; False without hyprpm."""
+def threecol_listed() -> bool | None:
+    """Whether `hyprpm list` names threecol, enabled or not; None without an answer (no hyprpm, or it failed)."""
     if shutil.which("hyprpm") is None:
-        return False
+        return None
     try:
-        out = subprocess.run(["hyprpm", "list"], capture_output=True, text=True, timeout=10).stdout
+        done = subprocess.run(["hyprpm", "list"], capture_output=True, text=True, timeout=10)
     except (OSError, subprocess.TimeoutExpired):
-        return False
-    return threecol_in_hyprpm(out)
+        return None
+    if done.returncode != 0:
+        return None
+    return threecol_in_hyprpm(done.stdout)
 
 
 def threecol_in_hyprpm(text) -> bool:

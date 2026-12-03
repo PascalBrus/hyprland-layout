@@ -75,12 +75,17 @@ def test_the_commented_out_settings_stay_as_the_file_has_them_when_the_build_is_
 
 def test_threecol_neither_loaded_nor_in_hyprpm_list_is_gone():
     assert detect(CAT, FakeHypr(loaded=False, listed=False)).gone
-    assert detect(CAT, FakeHypr(running=False, listed=False)).gone
 
 
 def test_threecol_in_hyprpm_list_but_not_loaded_isnt_gone():
     assert not detect(CAT, FakeHypr(loaded=False, listed=True)).gone
-    assert not detect(CAT, FakeHypr(running=False, listed=True)).gone
+
+
+def test_with_hyprland_down_threecol_isnt_gone_and_hyprpm_isnt_asked():
+    hypr = FakeHypr(running=False, listed=False)  # or hyprpm isn't there: nothing says threecol was removed
+
+    assert not detect(CAT, hypr).gone
+    assert not hypr.hyprpm_asked
 
 
 def test_a_loaded_threecol_isnt_gone_and_hyprpm_isnt_asked():
@@ -88,3 +93,7 @@ def test_a_loaded_threecol_isnt_gone_and_hyprpm_isnt_asked():
 
     assert not detect(CAT, hypr).gone
     assert not hypr.hyprpm_asked
+
+
+def test_without_an_answer_from_hyprpm_threecol_isnt_gone():
+    assert not detect(CAT, FakeHypr(loaded=False, listed=None)).gone  # no hyprpm, or it failed
