@@ -149,9 +149,11 @@ def recorded(mask: int, base: str) -> str | None:
 
 
 # GDK's button numbers for BTN_LEFT, BTN_MIDDLE and BTN_RIGHT. Every other
-# button is its Linux code - BTN_MISC (256) + 8; 4 to 7 were the scroll buttons.
+# button goes after the old 4-7 scroll ones: its Linux code - (BTN_LEFT - 1)
+# + 4 (gdk/wayland/gdkseat-wayland.c), so BTN_SIDE (275) is 8.
 _GDK_BUTTONS = {1: FIRST_BUTTON, 2: FIRST_BUTTON + 2, 3: FIRST_BUTTON + 1}
 _GDK_OTHER_BUTTONS = 8
+_GDK_TO_CODE = FIRST_BUTTON - 1 - 4
 
 
 def clicked(mask: int, button: int) -> str | None:
@@ -163,7 +165,7 @@ def clicked(mask: int, button: int) -> str | None:
     if button in _GDK_BUTTONS:
         code = _GDK_BUTTONS[button]
     elif button >= _GDK_OTHER_BUTTONS:
-        code = button - _GDK_OTHER_BUTTONS + 256
+        code = button + _GDK_TO_CODE
     else:
         return None
     if not mods or code < FIRST_BUTTON:
