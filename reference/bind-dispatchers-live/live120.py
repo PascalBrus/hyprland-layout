@@ -122,18 +122,20 @@ def quit_app():
         time.sleep(0.1)
 
 
-def run_in_nest(args):
-    """Start the installed command in the nested instance, HOME the throwaway one, the fake hyprpm first on PATH."""
+def run_in_nest(args, unset=""):
+    """Start the installed command in the nested instance, HOME the throwaway one, the fake hyprpm first on PATH.
+
+    `unset`: more env -u options, such as "-u HYPRLAND_INSTANCE_SIGNATURE" for no Hyprland to reach."""
     os.makedirs(os.path.join(l13.GTK_CONFIG, "gtk-4.0"), exist_ok=True)
     with open(os.path.join(l13.GTK_CONFIG, "gtk-4.0", "settings.ini"), "w") as f:
         f.write("[Settings]\ngtk-enable-animations=0\n")
-    command = (f"env -u XDG_DATA_HOME HOME={HOME} PATH={BIN}:$PATH GDK_DEBUG=no-portals "
+    command = (f"env -u XDG_DATA_HOME {unset} HOME={HOME} PATH={BIN}:$PATH GDK_DEBUG=no-portals "
                f"XDG_CONFIG_HOME={l13.GTK_CONFIG} {COMMAND} {args} >> {LOG} 2>&1")
     n.d(f"hl.dsp.exec_cmd('{command}', {{ workspace = '1 silent' }})")
 
 
-def launch():
-    run_in_nest("--select left_width")
+def launch(args="", unset=""):
+    run_in_nest(f"--select left_width {args}", unset)
     for _ in range(100):
         if app105.windows():
             time.sleep(1.0)
@@ -235,6 +237,22 @@ def gone_offer_and_uninstall():
             os.remove(LISTED)
         quit_app()
         l16.swap_build(l16.SO)
+
+
+@check
+def no_offer_with_hyprland_down():
+    """Review S3: with no Hyprland to reach, nothing says threecol was removed, even with hyprpm not naming it:
+    the down banner, no plugin-gone offer."""
+    try:
+        fresh_home()
+        fake_hyprpm()
+        install()
+        l98.required()
+        launch(f"--config {l98.CONFIG}", unset="-u HYPRLAND_INSTANCE_SIGNATURE")
+        expect(l16.starting(l16.DOWN), f"no Hyprland-down banner: {l16.shown()[:8]}")
+        expect(not l16.starting(GONE), "the plugin-gone offer shows with Hyprland down")
+    finally:
+        quit_app()
 
 
 @check

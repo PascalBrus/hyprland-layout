@@ -291,6 +291,28 @@ def move_rewrites_the_require():
     quit_app()
 
 
+@check
+def move_with_copy_line_writes_the_new_file():
+    """Review S1: Copy line on a move writes the Settings file in the new place and leaves hyprland.lua and the
+    old file, which its require still loads, so neither the pasted line nor the old one loads a missing file."""
+    fresh()
+    first_save()
+    before, settings = open(CONFIG).read(), open(FILE).read()
+    action("move-settings-to", MOVED)
+    expect(dialogs(app105.root()), "moving showed no consent dialog")
+    action("consent", "copy")
+    expect(open(CONFIG).read() == before, "Copy line changed hyprland.lua")
+    expect(os.path.exists(MOVED) and open(MOVED).read() == settings, "Copy line didn't write the moved file")
+    expect(os.path.exists(FILE), "Copy line removed the file the require still loads")
+    time.sleep(1.5)
+    expect(errors() == [], f"config errors after Copy line: {errors()}")
+    labels = shown_labels(app105.root())
+    expect(f"Config: {CONFIG}  ·  Settings file: {MOVED}" in labels, "the app doesn't use the moved file")
+    expect(any(t and "doesn't load the Settings file" in t for t in labels),
+           f"no missing-line banner for the moved file: {labels[:8]}")
+    quit_app()
+
+
 if __name__ == "__main__":
     args = sys.argv[1:]
     n.pick(open(os.path.join(S, "sig.txt")).read().strip())
