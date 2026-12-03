@@ -105,10 +105,10 @@ def parsed(cat: Catalogue, text: str) -> tuple:
 def changes(cat: Catalogue, before: str, after: str) -> str:
     """What going from the file `before` to `after` changed, in the app's labels."""
     m = Model(cat, *parsed(cat, before))
+    old = m.values()
     m.take(*parsed(cat, after))
     changed, overrides, targets = m.changed_globals(), m.changed_overrides(), m.changed_targets()
-    old = Model(cat, *parsed(cat, before))
-    said = [f"{s.label} {text_of(old.value(s.name))} → {text_of(m.value(s.name))}"
+    said = [f"{s.label} {text_of(old[s.name])} → {text_of(m.value(s.name))}"
             for s in cat.settings if s.name in changed]
     said += [f"{s.label} on workspace {ws}" for ws in dict.fromkeys(w for w, _n in sorted(overrides))
              for s in cat.settings if (ws, s.name) in overrides]
