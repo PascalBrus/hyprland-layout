@@ -6,7 +6,7 @@
     found.overrides   # workspace -> {name -> Set}, from hl.workspace_rule layout_opts
     found.rules       # [{"workspaceString", "layout"}], for hypr.Layouts
     found.couldnt     # [Problem(where, what)]: the Couldn't import list
-    found.steps       # [config_locate.Required | Touch], in the order Lua runs them
+    found.steps       # [config_locate.Require | Touch], in the order Lua runs them
 
 It reads entry, and the files it requires, in the order Lua runs them. It
 understands literal calls, `local`s holding literals or tables, and `..`.
@@ -62,7 +62,7 @@ class Found:
     couldnt: list = field(default_factory=list)
     files: list = field(default_factory=list)
     binds: list = field(default_factory=list)  # [KeyBind], in the order Lua runs them
-    steps: list = field(default_factory=list)  # [config_locate.Required | Touch], in the order Lua runs them
+    steps: list = field(default_factory=list)  # [config_locate.Require | Touch], in the order Lua runs them
 
 
 # ── values ──────────────────────────────────────────────────────────────────
@@ -938,8 +938,8 @@ class _Parser:
         if not isinstance(module, str):
             return Unknown("a module")
         files = config_locate.require_files(module, self.reader.root, self.reader.home)
-        self.reader.found.steps.append(config_locate.Required(module, self.path, line,
-                                                              self.reader.where(self.path, line), tuple(files)))
+        self.reader.found.steps.append(config_locate.Require(module, self.path, line,
+                                                             self.reader.where(self.path, line), tuple(files)))
         if self.current_context():
             self.reader.couldnt(self.path, line, f"require({_lua_text(module)}) {self.current_context()}:"
                                                  " its file isn't read")

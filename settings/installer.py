@@ -121,7 +121,7 @@ def left_behind(settings: Path | None, require) -> str:
             " in your own config.")
     if require is None:
         return text + " Nothing in your config loads it any more, so you can delete it."
-    return (text + f" {require.where} still loads it with require(\"{require.module}\"). Remove that line, and"
+    return (text + f" {require.where} still loads it with {require.call}. Remove that line, and"
             " the marker above it, so that Hyprland stops applying the app's settings. Delete the Settings file"
             " only once the line is gone: while the line is there, a missing file stops Hyprland reading the"
             " rest of your config.")

@@ -18,7 +18,7 @@ consent dialog, which is the app's.
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import history
@@ -29,29 +29,34 @@ MARKER = "-- threecol Settings app: keep this line last"
 
 
 @dataclass(frozen=True)
-class Required:
-    """A require(module) call lua_import found, and the files it may load (require_files)."""
-    module: str
-    file: Path
+class Require:
+    """A require(module) call lua_import found.
+
+    `files`: the files it may load (require_files). `after`: once
+    find_require picked it as the one that loads the Settings file, the
+    file:line of each threecol setting or bind Lua runs after it.
+    """
+    module: str  # as written
+    file: Path  # the file it is in
     line: int
-    where: str
-    files: tuple
+    where: str  # file:line, the file relative to hyprland.lua's folder
+    files: tuple = ()
+    after: tuple = ()
+
+    @property
+    def call(self) -> str:
+        """require("module"), as the app shows and writes it."""
+        return require_call(self.module)
+
+
+def require_call(module: str) -> str:
+    return f'require("{module}")'
 
 
 @dataclass(frozen=True)
 class Touch:
     """Something that sets a threecol setting, a layout_opts key or a bind for a Bind target."""
     where: str
-
-
-@dataclass(frozen=True)
-class Require:
-    """The require that loads the Settings file."""
-    file: Path  # the file it is in
-    line: int
-    module: str  # as written
-    where: str  # file:line, the file relative to hyprland.lua's folder
-    after: tuple  # file:line of each threecol setting or bind Lua runs after it
 
 
 def find_require(found, settings: Path) -> Require | None:
@@ -62,9 +67,8 @@ def find_require(found, settings: Path) -> Require | None:
     """
     target = _same(settings)
     for i, step in enumerate(found.steps):
-        if isinstance(step, Required) and any(_same(f) == target for f in step.files):
-            after = tuple(s.where for s in found.steps[i + 1:] if isinstance(s, Touch))
-            return Require(step.file, step.line, step.module, step.where, after)
+        if isinstance(step, Require) and any(_same(f) == target for f in step.files):
+            return replace(step, after=tuple(s.where for s in found.steps[i + 1:] if isinstance(s, Touch)))
     return None
 
 
@@ -75,7 +79,7 @@ def settings_file_in(entry: Path, found) -> Path:
     user moved is found again from the require.
     """
     for step in found.steps:
-        if isinstance(step, Required):
+        if isinstance(step, Require):
             for f in step.files:
                 if f.is_file():
                     if _written_by_app(f):
@@ -131,7 +135,7 @@ def require_line(entry: Path, settings: Path) -> str:
     if problem:
         raise ValueError(problem)
     rel = Path(settings).absolute().relative_to(Path(entry).absolute().parent)
-    return f'require("{".".join(rel.with_suffix("").parts)}")'
+    return require_call(".".join(rel.with_suffix("").parts))
 
 
 def place_problem(entry: Path, settings: Path) -> str | None:

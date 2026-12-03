@@ -1287,7 +1287,7 @@ class Window(Adw.ApplicationWindow):
             self.toasts.add_toast(Adw.Toast(title=f"Removed the line; the old file is in {backup}"))
         dialog, choices = remove_line_dialog(self.require, self.state, self.answer, removed_line,
                                              lambda why: self.toasts.add_toast(Adw.Toast(title=why, timeout=0)))
-        line = f'require("{self.require.module}")'
+        line = self.require.call
         choices["copy"] = lambda: self.copy(line)
         self.consent = (dialog, choices)
         dialog.present(self)
@@ -1632,7 +1632,7 @@ def remove_line_dialog(require, state, answer, removed, failed):
     """The consent dialog that offers to remove the require on uninstall (#96)."""
     why = config_locate.cant_edit(require.file)
     body = (f"{require.where} loads the Settings file, which stays, with:\n\n{config_locate.MARKER}\n"
-            f'require("{require.module}")\n\nWhile it is there Hyprland keeps applying the app\'s settings, and'
+            f"{require.call}\n\nWhile it is there Hyprland keeps applying the app's settings, and"
             " deleting the Settings file would stop Hyprland reading the rest of your config. ")
     if why:
         body += f"The app can't remove it: {why}. Copy the line and remove it by hand."
@@ -1665,7 +1665,7 @@ class Uninstaller(Adw.Application):
         if self.consent is not None:
             return
         self.hold()
-        line = f'require("{self.require.module}")'
+        line = self.require.call
         dialog, choices = remove_line_dialog(self.require, self.state, self.answer,
                                              lambda backup: print(f"Removed the line; the old file is in {backup}"),
                                              lambda why: print(why, file=sys.stderr))
