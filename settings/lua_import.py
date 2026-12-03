@@ -448,8 +448,20 @@ def _workspace_rule(self, path, args, line, context):
             self.couldnt(path, key_line, f"layout_opts {key} for workspace {workspace}: {value.why};"
                                          " it follows the global value")
             continue
-        self.found.overrides.setdefault((None, workspace), {})[key] = Set(value, self.where(path, key_line))
+        self.found.overrides.setdefault(_scope(workspace), {})[key] = Set(value, self.where(path, key_line))
         self.found.steps.append(config_locate.Touch(self.where(path, key_line)))
+
+
+# Hyprland skips C isspace() whitespace around bracket statements, and keeps what's inside as written.
+_MONITOR = re.compile(r"[ \t\n\v\f\r]*(?:r\[([1-9][0-9]*)-\1\][ \t\n\v\f\r]*)?"
+                      r"m\[desc:([^\]]*\S[^\]]*)\][ \t\n\v\f\r]*")
+
+
+def _scope(workspace: str):
+    """The scope a rule's workspace string sets."""
+    if m := _MONITOR.fullmatch(workspace):
+        return (m[2], m[1])
+    return (None, workspace)
 
 
 @handles("hl.bind")
