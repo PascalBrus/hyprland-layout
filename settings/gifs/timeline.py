@@ -1,6 +1,9 @@
 """Timeline engine: drives the model and records one plain-data descriptor per
-frame. A shot script (tour.py, settings.py) imports it, fills `spaces`, runs
-its shots and calls save()."""
+frame. A shot module (shots/*.py) imports it, fills `spaces`, runs its shots
+and calls save().
+
+Run a shot from settings/gifs/ as build.sh does:
+PYTHONPATH=. python3 shots/NAME.py WIDTH OUT.pkl"""
 import pickle
 import sys
 
@@ -13,6 +16,8 @@ U = OUT_W / 1600  # visual unit: 1 at 1600 px wide
 GOUT, GIN = 7 * U, 3.5 * U  # gaps (output px), inner gap is per side
 AREA = (GOUT - GIN, GOUT - GIN, OUT_W - 2 * (GOUT - GIN), OUT_H - 2 * (GOUT - GIN))
 ANIM = 0.42
+text_scale = 1.0  # captions and value labels; app GIFs, at half the README's width, draw them larger
+show_keys = True  # App GIFs set it False: threecol binds no keys, so a keycap would invent one.
 
 
 # ---------------------------------------------------------------- easing
@@ -194,6 +199,8 @@ def end_caption():
 
 
 def key(*keys, dur=0.75):
+    if not show_keys:
+        return
     for k in keycaps:
         if k["t1"] is None or k["t1"] > T:
             k["t1"] = T
@@ -263,7 +270,8 @@ def snapshot(t):
         out["indicator"] = dict(rect=indicator.get(t), alpha=ia)
     for c in captions:
         t1 = c["t1"]
-        a_in = min(1.0, max(0.0, (t - c["t0"] - 0.12) / 0.25))
+        # A caption from the first frame is there at once, so a loop doesn't blink.
+        a_in = 1.0 if c["t0"] == 0 else min(1.0, max(0.0, (t - c["t0"] - 0.12) / 0.25))
         a_out = 1.0 if t1 is None else min(1.0, max(0.0, 1 - (t - t1) / 0.18))
         if t < c["t0"] or a_out <= 0:
             continue
@@ -347,9 +355,10 @@ def mouse_drag(sp, start, path, update, button="right"):
     key_up()
 
 
-def dnd(sp, i, path):
+def dnd(sp, i, path, settle=ANIM):
     """SUPER+left-drags window i along `path` (grab point, then (point, seconds)
-    pairs) with the drop indicator showing, and drops it."""
+    pairs) with the drop indicator showing, and drops it. The tiles take
+    `settle` seconds to their new places."""
     global dragged, pressed
     grab = path[0]
     move_cursor(grab, 0.6)
@@ -384,7 +393,7 @@ def dnd(sp, i, path):
     key_up()
     dragged = None
     indicator_alpha.to(0.0, T, 0.18)
-    retile(sp)
+    retile(sp, dur=settle)
     set_focus(i)
 
 
@@ -399,7 +408,65 @@ def fade_out(name, dur=0.5):
     hold(dur + 0.25)
 
 
-def save(path):
+def opened(sp, ids, focus=None, badges=None):
+    """Opens windows `ids` on sp, already in place on the first frame, so an
+    app GIF's loop starts with them. `focus` is focused from the first frame
+    on; `badges` labels the windows, in the same order."""
+    for n, i in enumerate(ids):
+        open_win(sp, i, badge=badges[n] if badges else None)
+    for i in ids:
+        w = wins[i]
+        w.alpha.set(1.0)
+        w.scale.set(1.0)
+        w.rect.set(w.rect.b)
+    set_focus(focus)
+    if focus is not None:
+        for i in ids:
+            wins[i].focus.set(1.0 if i == focus else 0.0)
+
+
+def _at_limit(v, shown, lo):
+    """At the limit, once the tiles have caught up with the model."""
+    return abs(v - lo) < 1e-6 and abs(shown - v) < 0.005
+
+
+def width_tags(ws, y=0.45, names=("left_width", "Master", "right_width"), say_limit=True):
+    """Value labels for show_tags(): each zone's width as drawn this frame,
+    amber at min_width or min_master_width, which `say_limit` names."""
+    def fn():
+        out = []
+        for z, name in zip("LMR", names):
+            i = ws.master if z == "M" else (ws.win[z][0] if ws.win[z] else None)
+            if i is None:
+                continue
+            x, _, w, _ = shown_rect(i)
+            lo, limit = (ws.min_master, "min_master_width") if z == "M" else (ws.min_width, "min_width")
+            warn = _at_limit(ws.zone_rect(z)[2], w, lo)
+            text = f"{name} {w:.2f}".strip() + (f" = {limit}" if warn and say_limit else "")
+            out.append(dict(text=text, pos=at_frac(x + w / 2, y), warn=warn))
+        return out
+    return fn
+
+
+def row_tags(ws, z, say_limit=True):
+    """Value labels for show_tags(): each Row's height in side zone z,
+    amber at min_row_height, which `say_limit` names."""
+    def fn():
+        out = []
+        for r, i in enumerate(ws.win[z]):
+            x, y, w, h = shown_rect(i)
+            warn = _at_limit(ws.row_rect(z, r)[3], h, ws.min_row)
+            out.append(dict(text=f"{h:.2f}" + (" = min_row_height" if warn and say_limit else ""),
+                            pos=at_frac(x + w / 2, y + h / 2), warn=warn))
+        return out
+    return fn
+
+
+def save(path=None):
+    path = path or (sys.argv[2] if len(sys.argv) > 2 else "shot.pkl")
     with open(path, "wb") as f:
-        pickle.dump(dict(frames=frames, out=(OUT_W, OUT_H), fps=FPS, U=U), f)
+        data = dict(frames=frames, out=(OUT_W, OUT_H), fps=FPS, U=U)
+        if text_scale != 1.0:
+            data["text_scale"] = text_scale
+        pickle.dump(data, f)
     print(path, len(frames), "frames", round(T, 2), "s")

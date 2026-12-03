@@ -1,6 +1,7 @@
 import pytest
 
 from catalogue import load
+from keys import Bind, ComboError
 from model import Model
 
 CAT = load()
@@ -89,10 +90,259 @@ def test_row_text_shows_the_current_value():
         "0.12", "0", "Unlimited", "Left", "off", "on"]
 
 
+FOCUS_LEFT = 'hl.dsp.focus({ direction = "left" })'
+WIDER = 'hl.dsp.layout("resize wider")'
+DRAG = "hl.dsp.window.drag()"
+FOCUS = next(d for d in CAT.dispatchers if d.readme == FOCUS_LEFT)
+
+
+def test_a_typed_combo_is_added_to_its_target_in_the_one_spelling():
+    m = Model(CAT, {})
+
+    m.add_combo(FOCUS_LEFT, "super+h")
+    m.add_combo(FOCUS_LEFT, "MOD4 + left")
+
+    assert m.combos(FOCUS_LEFT) == (Bind("SUPER + H"), Bind("SUPER + Left"))
+    assert m.dirty
+    assert m.changed_groups() == {"Hyprland dispatchers"}
+    assert m.binds() == {FOCUS_LEFT: [Bind("SUPER + H"), Bind("SUPER + Left")]}
+
+
+def test_a_combo_that_doesnt_parse_changes_nothing():
+    m = Model(CAT, {})
+
+    with pytest.raises(ComboError, match="unknown key"):
+        m.add_combo(FOCUS_LEFT, "SUPER + nosuchkey")
+    assert m.combos(FOCUS_LEFT) == ()
+    assert not m.dirty
+
+
+def test_a_target_holds_a_combo_once():
+    m = Model(CAT, {})
+    m.add_combo(FOCUS_LEFT, "SUPER + H")
+
+    with pytest.raises(ComboError, match="already"):
+        m.add_combo(FOCUS_LEFT, "super + h")
+
+
+def test_new_combos_start_with_the_targets_default_options():
+    m = Model(CAT, {})
+
+    m.add_combo(WIDER, "SUPER + ALT + L")
+    m.add_combo(DRAG, "SUPER + mouse:272")
+
+    assert m.combos(WIDER) == (Bind("SUPER + ALT + L", {"repeating": True}),)
+    assert m.combos(DRAG) == (Bind("SUPER + mouse:272", {"mouse": True}),)
+    with pytest.raises(ComboError, match="mouse button"):
+        m.add_combo(DRAG, "SUPER + H")
+
+
+def test_options_switch_and_describe_a_combo():
+    m = Model(CAT, {})
+    m.add_combo(WIDER, "SUPER + ALT + L")
+
+    m.set_option(WIDER, 0, "repeating", False)
+    m.set_option(WIDER, 0, "locked", True)
+    m.set_option(WIDER, 0, "description", "wider")
+
+    assert m.combos(WIDER) == (Bind("SUPER + ALT + L", {"locked": True, "description": "wider"}),)
+
+
+def test_mouse_and_kept_options_cant_be_changed():
+    m = Model(CAT, {}, saved_binds={DRAG: [Bind("SUPER + mouse:272", {"mouse": True, "long_press": True})]})
+
+    with pytest.raises(ValueError, match="mouse"):
+        m.set_option(DRAG, 0, "mouse", False)
+    with pytest.raises(ValueError, match="long_press"):
+        m.set_option(DRAG, 0, "long_press", False)
+    assert not m.dirty
+
+
+def test_removing_a_saved_combo_and_adding_it_back_is_clean():
+    m = Model(CAT, {}, saved_binds={FOCUS_LEFT: [Bind("SUPER + H")]})
+
+    m.remove_combo(FOCUS_LEFT, 0)
+    assert m.dirty and m.combos(FOCUS_LEFT) == ()
+    m.add_combo(FOCUS_LEFT, "SUPER + H")
+
+    assert not m.dirty
+
+
+def test_saving_makes_the_combos_the_saved_ones():
+    m = Model(CAT, {})
+    m.add_combo(FOCUS_LEFT, "SUPER + H")
+
+    m.mark_saved()
+
+    assert not m.dirty
+    assert m.combos(FOCUS_LEFT) == (Bind("SUPER + H"),)
+
+
+def test_a_dispatcher_row_shows_its_keys():
+    m = Model(CAT, {})
+    assert m.keys_text(FOCUS) == "no keys"
+
+    m.add_combo('hl.dsp.focus({ direction = "right" })', "SUPER + L")
+    assert m.keys_text(FOCUS) == "SUPER + L"
+
+    m.add_combo(FOCUS_LEFT, "SUPER + H")
+    assert m.keys_text(FOCUS) == "SUPER + H, SUPER + L"
+
+
 def test_a_long_saved_fraction_is_clean_again_after_changing_it_back():
     m = Model(CAT, {"left_width": 0.33333})
 
     m.set("left_width", 0.4)
     m.set("left_width", 0.33333)
 
+    assert not m.dirty
+
+
+# ---- per-workspace overrides ----
+
+def test_starts_from_the_saved_overrides():
+    m = Model(CAT, {}, {"2": {"left_rows": 0}, "name:web": {"fill_first": "right"}})
+
+    assert m.workspaces() == ["2", "name:web"]
+    assert m.override("2", "left_rows") == 0
+    assert m.override("2", "fill_first") is None  # follows the global value
+    assert not m.dirty
+
+
+def test_an_override_makes_its_setting_and_group_dirty():
+    m = Model(CAT, {})
+
+    m.set_override("3", "left_width", 0.3)
+
+    assert m.dirty
+    assert m.changed() == {"left_width"}
+    assert m.changed_groups() == {"Shape"}
+    assert m.changed_overrides() == {("3", "left_width")}
+    assert m.changed_globals() == set()
+    assert m.overrides() == {"3": {"left_width": 0.3}}
+
+
+def test_an_added_workspace_follows_the_global_values_and_isnt_a_change():
+    m = Model(CAT, {})
+
+    m.add_workspace(" r[1-3] ")
+
+    assert m.workspaces() == [" r[1-3] "]
+    assert m.override(" r[1-3] ", "left_width") is None
+    assert not m.dirty
+    assert m.overrides() == {}
+
+
+def test_back_to_global_clears_just_that_override():
+    m = Model(CAT, {}, {"2": {"left_rows": 0, "fill_first": "right"}, "3": {"left_rows": 2}})
+
+    m.clear_override("2", "left_rows")
+
+    assert m.override("2", "left_rows") is None
+    assert m.overrides() == {"2": {"fill_first": "right"}, "3": {"left_rows": 2}}
+    assert m.changed_overrides() == {("2", "left_rows")}
+    assert m.value("left_rows") == 1
+
+
+def test_clearing_every_override_drops_the_workspace_from_what_save_writes():
+    m = Model(CAT, {}, {"2": {"left_rows": 0}})
+
+    m.clear_override("2", "left_rows")
+
+    assert m.overrides() == {}
+    assert m.dirty
+    assert m.workspaces() == ["2"]  # still listed until Save
+
+
+def test_after_save_an_emptied_workspace_is_gone():
+    m = Model(CAT, {}, {"2": {"left_rows": 0}})
+    m.clear_override("2", "left_rows")
+    m.add_workspace("5")
+
+    m.mark_saved()
+
+    assert m.workspaces() == []
+    assert not m.dirty
+
+
+def test_changing_an_override_back_is_clean_again():
+    m = Model(CAT, {}, {"2": {"left_width": 0.3}})
+
+    m.set_override("2", "left_width", 0.4)
+    m.set_override("2", "left_width", 0.1 + 0.2)
+
+    assert not m.dirty
+
+
+def test_a_global_only_setting_takes_no_override():
+    m = Model(CAT, {})
+
+    with pytest.raises(ValueError, match="global only"):
+        m.set_override("2", "min_width", 0.2)
+    assert not m.dirty
+
+
+def test_an_override_out_of_range_is_rejected():
+    m = Model(CAT, {})
+
+    with pytest.raises(ValueError, match="left_width"):
+        m.set_override("2", "left_width", 1.5)
+    assert m.overrides() == {}
+
+
+def test_an_empty_workspace_string_is_rejected():
+    m = Model(CAT, {})
+
+    with pytest.raises(ValueError):
+        m.add_workspace("")
+    assert m.workspaces() == []
+
+
+def test_reverting_the_global_value_keeps_the_overrides():
+    m = Model(CAT, {})
+    m.set("left_rows", 3)
+    m.set_override("2", "left_rows", 0)
+
+    m.revert("left_rows")
+
+    assert m.value("left_rows") == 1
+    assert m.overrides() == {"2": {"left_rows": 0}}
+    assert m.changed_globals() == set()
+
+
+# ---- import ----
+
+
+def test_taking_an_import_replaces_the_values_and_overrides_as_unsaved_changes():
+    m = Model(CAT, {"step": 0.07, "left_rows": 3}, {"2": {"left_rows": 0}, "4": {"fill_first": "right"}})
+    m.set("min_width", 0.2)
+
+    m.take({"step": 0.07, "left_rows": 2, "fill_first": "right"}, {"2": {"left_rows": 0}, "name:web": {"left_rows": 2}})
+
+    assert m.value("left_rows") == 2
+    assert m.value("min_width") == 0.1  # back to the default: the import didn't set it
+    assert m.overrides() == {"2": {"left_rows": 0}, "name:web": {"left_rows": 2}}
+    assert m.changed_globals() == {"left_rows", "fill_first"}
+    assert m.changed_overrides() == {("4", "fill_first"), ("name:web", "left_rows")}
+    assert m.dirty
+
+
+def test_taking_what_is_saved_leaves_it_clean():
+    m = Model(CAT, {"step": 0.07}, {"2": {"left_rows": 0}})
+
+    m.take({"step": 0.07}, {"2": {"left_rows": 0}})
+
+    assert not m.dirty
+
+
+def test_taking_an_imports_binds_replaces_the_combos_and_the_keys_to_unbind_as_unsaved_changes():
+    focus_left = 'hl.dsp.focus({ direction = "left" })'
+    m = Model(CAT, {}, saved_binds={focus_left: [Bind("SUPER + H")]}, saved_unbind=["SUPER + H"])
+
+    m.take({}, {}, {focus_left: [Bind("SUPER + H")]}, ["MOD4 + H"])
+
+    assert m.binds() == {focus_left: [Bind("SUPER + H")]}
+    assert m.unbind() == ["MOD4 + H"]
+    assert m.dirty  # the keys to unbind changed
+    m.mark_saved()
     assert not m.dirty

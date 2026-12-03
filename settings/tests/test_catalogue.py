@@ -1,6 +1,6 @@
 import pytest
 
-from catalogue import CatalogueError, load, loads, valid
+from catalogue import CatalogueError, load, loads, switched, switches, valid
 
 GROUPS = 'groups = ["Shape", "Limits & resizing"]\n'
 
@@ -238,3 +238,25 @@ def test_valid_says_which_values_a_setting_may_take():
     assert not valid(by_name["left_rows"], -1) and not valid(by_name["left_rows"], 1.5)
     assert valid(by_name["fill_first"], "right") and not valid(by_name["fill_first"], "middle")
     assert valid(by_name["persist"], False) and not valid(by_name["persist"], 0)
+
+
+def test_a_switch_lists_the_dispatchers_it_changes():
+    cat = load()
+
+    assert [d.readme for d in switched(cat, "wrap.focus")] == [
+        'hl.dsp.focus({ direction = "left" })', 'hl.dsp.focus({ direction = "up" })', 'hl.dsp.layout("focus l")']
+    assert [d.readme for d in switched(cat, "binds.swap")] == ['hl.dsp.window.swap({ direction = "left" })']
+    assert switched(cat, "left_width") == ()
+
+
+def test_a_dispatcher_lists_its_switches_and_each_lists_it_back():
+    cat = load()
+    by_name = {s.name: s for s in cat.settings}
+    swap = next(d for d in cat.dispatchers if d.readme == 'hl.dsp.window.swap({ direction = "left" })')
+    reset = next(d for d in cat.dispatchers if d.readme == 'hl.dsp.layout("reset")')
+
+    assert switches(cat, swap) == (by_name["binds.swap"], by_name["wrap.swap"])
+    assert switches(cat, reset) == ()
+    for d in cat.dispatchers:
+        for s in switches(cat, d):
+            assert d in switched(cat, s.name)

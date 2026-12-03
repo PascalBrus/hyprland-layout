@@ -158,3 +158,76 @@ Left for the author:
 A second launch needs `hyprctl dispatch` for the focus. With GTK's `present()` alone, Hyprland only marked the window urgent (`urgent>>` on socket2, focus stayed on T1): it focuses on an xdg-activation request only with `misc:focus_on_activate` and a token from a recent input event (`src/protocols/XDGActivation.cpp`, `CWindow::activate` in `src/desktop/view/window/Window.cpp`). So the app also focuses its window by pid (`settings/hypr.py`).
 
 Not checked live: the text inside the **Settings file** dialog, which GTK doesn't expose over AT-SPI; it is `settings_file.write()`, covered by `settings/tests/test_settings_file.py`. The look of the window wasn't checked from here: a screenshot needs the nested window on screen in the outer session.
+
+## #117: the GIF in the inspector (2026-12-02)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from the #117 branch (`ticket/117`), run as `python3 settings/app.py --config nest/s117/hyprland.lua`.
+- Run with [`live117.py`](live117.py), read over AT-SPI; no key is pressed and the mouse doesn't move.
+
+**Result: 3 of 3 pass.**
+
+| Check | Seen | Result |
+|---|---|---|
+| `gif_in_inspector` | At start (`left_width` selected) one image, "Left width: animation", spans the inspector's width at 800:225 | PASS |
+| `empty_gif_field` | `gif_view` gives the "No GIF yet" placeholder for an empty field and for a missing file | PASS |
+| `gif_plays` | `GifPicture` alone in a nested window shows at least 30 frames in 2 s, then none in 1.5 s once hidden | PASS |
+
+AT-SPI can't activate a list row, so `empty_gif_field` checks `gif_view` itself rather than selecting an entry with no GIF; the inspector passes the selected entry's field to it unchanged. The look of the GIF in the window wasn't checked from here: a screenshot needs the nested window on screen in the outer session.
+
+## #107: warnings from the resolveSettings port (2026-12-02)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from the #107 branch (`ticket/107`), run as `python3 settings/app.py --config nest/s107/hyprland.lua --select …`.
+- Run with [`live107.py`](live107.py), read over AT-SPI; no key is pressed and the mouse doesn't move. `live105.py` and `live106.py` still pass on the branch.
+
+**Result: 4 of 4 pass.**
+
+| Check | Seen | Result |
+|---|---|---|
+| `badge_inline_links_count` | A saved `left_width` 0.2 and `right_width` 0.3 with Centred Master: "1 warning" by Save, which stays disabled while clean; badges on Centred Master, Left width and Right width only; the inline warning with links to the other two and "Use 0.25 each"; the Right width link opens Right width, which shows the same warning and links back | PASS |
+| `fix_clears` | "Use 0.25 each" sets Left width to 0.25, and the badges, the warning and the count go; Save writes both widths back to the default | PASS |
+| `live_and_never_blocks` | Setting Left width to 0.4 warns at once ("Use 0.325 each", "1 warning"), Save stays enabled and writes 0.4, and the warning stays after Save | PASS |
+| `workspace_row` | Global `min_width` 0.3 with workspace 3's own `left_width` 0.2: "1 warning", badges on Left width and Smallest side width; in Left width the warning shows once, in the row right under Workspace 3, not under the All workspaces control; Smallest side width (global only) shows it under its control, and its "Use 0.3" sets workspace 3's override, leaving the global `min_width` at 0.3 | PASS |
+
+The look of the warnings in the window wasn't checked from here: a screenshot needs the nested window on screen in the outer session.
+
+## #111: import from the user's config (2026-12-02)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from the #111 branch (on `bec9ddd`), run as `python3 settings/app.py --config nest/s111/hyprland.lua`. The nested instance runs that small user config, then the Settings file.
+- Run with [`live111.py`](live111.py), over AT-SPI. `live105.py` (6/6) and `live106.py` (4/4) still pass.
+
+**Result: 3 of 3 pass on `bec9ddd`.** After merging #107, #108 and #117 (`27e7637`), `reimport` and `real_config` still pass. `first_start` fails only on reading the Couldn't import dialog: the dialog opens, but none of its content reaches AT-SPI, not even its title. The **Settings file** preview dialog, which this merge didn't touch, shows the same, so the cause is in the merged app's accessibility tree, not in the import. The rest of `first_start` passes. Not yet resolved.
+
+| Check | Seen | Result |
+|---|---|---|
+| `first_start` | No Settings file: "Unsaved changes", `left_width` 0.3 from Hyprland, "Also set in core/general.lua:7, overridden by Save", `min_width` 0.15 set through a function (taken from Hyprland, nothing to redo), **Couldn't import (2)** listing the looped rule at `core/workspaces.lua:5` and `stack_width` at `:7`. `left_width` back to 0.25 and Save: the file still writes `left_width = 0.25,`, `luac -p` passes, and after a reload Hyprland reports 0.25 | PASS |
+| `reimport` | With a Settings file setting `left_width` 0.25 and the user's files 0.35: the start is clean at 0.25; **Re-import from my config** shows 0.35 and "Unsaved changes"; Save writes 0.35 and drops `step` | PASS |
+| `real_config` | The author's own `~/.config/hypr/hyprland.lua` (17 files, read only): the app opens clean, with no Couldn't import, and no Settings file is written there | PASS |
+
+**Found:** the Settings file's guard `if hl.plugin.threecol ~= nil then` is never true. threecol registers no Lua function, so `hl.plugin` holds only `load` (probed in the nested instance at load and after a reload), and Hyprland skips every global setting the app writes. Only the unguarded workspace rules apply. `live111.py` loads the Settings file with the guard replaced by `do`, so these checks don't cover the guard.
+
+**Fixed (2026-12-02, branch `fix/settings-guard`):** the Settings file now writes `pcall(hl.config, { plugin = { threecol = { … } } })` with no guard, and `live111.py` loads the real file. Probed in the nested 0.57.2 with a file holding that call, a commented-out `-- threecol-settings: needs newer threecol: …` line, a workspace rule and a bind:
+
+- threecol loaded: `pcall` returns `true`, `getoption` shows every value with `set: true`, no config errors, the rule and bind after it apply.
+- threecol not loaded (load line taken out, plugin unloaded): `hl.config` does **not** raise. `pcall` returns `true`, and Hyprland lists `unknown config key 'plugin.threecol.<name>'` per key in `hyprctl configerrors` (the error overlay). The rule and bind after it still apply. So `pcall` can't hide a missing plugin; it only stops a Lua error from ending the file.
+
+Rerun with the new file: `live111.py` `reimport` and `real_config` PASS, `first_start` fails only on the Couldn't import dialog's AT-SPI content, as above (its Save, `luac -p` and reload checks pass: Hyprland reports `left_width` 0.25 from the file). `live105.py` 6/6, `live106.py` 4/4, `live108.py` 3/3.
+
+## #122: review fixes on the Settings app (2026-12-03)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from branch `fix/review` (on `settings-app-103` at `73e489d`).
+
+| Check | Seen | Result |
+|---|---|---|
+| `live110.py reimport_closes_the_toast` | A move's "SUPER + Y taken from Focus left · Undo" toast closes on **Re-import from my config**. Failed before the fix | PASS |
+| `live110.py save_waits_for_the_reload` | With `misc.disable_autoreload` on and the Settings file loaded: after a Save drops SUPER + Y, its old bind is still live 2.5 s later; SUPER + Y typed for Focus right then gets no double-bind warning, `hyprctl reload` sends `configreloaded` on socket2, still no warning after it, and Save unbinds and binds SUPER + Y. Before the fix (a fixed 1.5 s wait) the chip warned "Also bound to focus; both run", still did after the reload, and Save wrote no unbind | PASS |
+| `live111.py first_start` | Reads the Couldn't import list from `lua_import.import_config` instead of the dialog (see [README § Dialogs](README.md#dialogs)): the looped rule at `core/workspaces.lua:5` and `stack_width` at `:7`, and the **Couldn't import (2)** button | PASS |
+
+A probe for the dialogs: a bare libadwaita app opening an `Adw.Dialog` or an `Adw.Window` with one row, three times each; the row reached AT-SPI in none of the six runs.
+
+A probe for `hl.unbind`: after `hl.bind("SUPER + K", …)`, `hl.unbind` with `super + k`, `SUPER+K` or `SUPER + k` removes it; `MOD4 + K` doesn't, nor `SHIFT + SUPER + K` for a bind on `SUPER + SHIFT + K`. It ignores case and spaces, not modifier names or order, as `keys.key_string` says.
+
+Also rerun, all PASS: `live109.py` 3/3, `live110.py` 5/5, `live111.py` 3/3, `live112.py` 2/2, `live117.py` 3/3, `live118.py` 2/2 (the new `widths.gif` included), `live108.py` 3/3, `live105.py` 6/6.

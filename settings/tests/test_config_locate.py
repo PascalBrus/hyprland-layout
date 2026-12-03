@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from config_locate import settings_path
+from config_locate import config_path, settings_path
 
 
 def test_the_file_goes_next_to_the_given_hyprland_lua():
@@ -23,3 +23,9 @@ def test_without_xdg_config_home_it_uses_dot_config():
 
 def test_an_empty_xdg_config_home_counts_as_unset():
     assert settings_path(None, {"XDG_CONFIG_HOME": "", "HOME": "/home/u"}) == Path("/home/u/.config/hypr/threecol-settings.lua")
+
+
+def test_the_config_is_the_given_hyprland_lua_else_the_one_in_the_config_folder():
+    assert config_path("/etc/nest/hyprland.lua", {}) == Path("/etc/nest/hyprland.lua")
+    assert config_path(None, {"XDG_CONFIG_HOME": "/x/cfg"}) == Path("/x/cfg/hypr/hyprland.lua")
+    assert config_path(None, {"HOME": "/home/u"}) == Path("/home/u/.config/hypr/hyprland.lua")

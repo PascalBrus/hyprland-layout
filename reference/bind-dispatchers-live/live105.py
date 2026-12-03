@@ -252,7 +252,9 @@ def search():
     fresh()
     launch()
     app = root()
-    [entry] = find(app, lambda a: a.get_role() in (Atspi.Role.ENTRY, Atspi.Role.TEXT) and showing(a))
+    # The search field; the inspector's Add a workspace entry (#106) is the other text field.
+    [entry] = find(app, lambda a: a.get_role() in (Atspi.Role.ENTRY, Atspi.Role.TEXT) and showing(a)
+                   and a.get_name() != "Add a workspace")
     entry.get_editable_text_iface().set_text_contents("swap_next")
     time.sleep(0.6)
     got = sections(app)
