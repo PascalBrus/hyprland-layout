@@ -9,6 +9,7 @@
     keys = read_unbound(lua)             # every key it unbinds when Hyprland loads it
     keys = read_bound(lua)               # and binds
     lines = binds_part(lua)              # its bind lines, commented-out or not
+    names = needs_newer(cat, lua)        # the settings it writes as NEEDS_NEWER lines
 
 write() gives the header, then pcall(hl.config, {...}) holding the values
 that differ from the Catalogue default, plus those in `always`: the settings
@@ -20,7 +21,11 @@ hl.config doesn't raise on a plugin.threecol key it doesn't know, it lists
 Hyprland runs the config once before it loads plugins. Then one
 hl.workspace_rule per workspace with overrides: the user's exact workspace
 string and layout_opts, nothing else, so Hyprland merges it field by field
-with the user's own rule for that string. A workspace with no overrides is
+with the user's own rule for that string. A setting the running threecol
+build lacks (`missing`, #101) is written, globally and in layout_opts, as a
+NEEDS_NEWER comment line holding its value, which read() and
+read_overrides() read back: Hyprland would list an unknown key as a config
+error on every reload. A workspace with no overrides is
 left out. Then the binds: each combo as hl.unbind(key) and then
 hl.bind(key, <target Lua>, opts), so it replaces any earlier bind on that
 key, in Catalogue order and outside the pcall: they are Hyprland's own
@@ -52,8 +57,11 @@ GUARD = 'if hl.get_config("plugin.threecol.left_width") ~= nil then'
 
 
 def write(cat: Catalogue, values: dict, overrides: dict | None = None, binds: dict | None = None,
-          always=frozenset(), keep_bound=(), unbind=(), keep_keys=(), theirs=frozenset()) -> str:
-    """unbind: the keys import found for the dispatchers, in the user's spelling.
+          always=frozenset(), keep_bound=(), unbind=(), keep_keys=(), theirs=frozenset(),
+          missing=frozenset()) -> str:
+    """missing: the settings the running threecol build lacks (detect.py).
+
+    unbind: the keys import found for the dispatchers, in the user's spelling.
 
     A key a bind outside the app uses is never unbound: keep_bound holds the
     combos with such a bind whose spelling isn't known (from hyprctl), every
@@ -65,7 +73,7 @@ def write(cat: Catalogue, values: dict, overrides: dict | None = None, binds: di
     written as a comment, so it doesn't run twice, and reads back.
     """
     kept = _Kept(set(keep_bound), {key_string(k) for k in keep_keys})
-    return (_write_config(cat, values, overrides, always)
+    return (_write_config(cat, values, overrides, always, set(missing))
             + _write_binds(cat, binds or {}, list(unbind), kept, set(theirs)))
 
 
@@ -117,13 +125,21 @@ def _options(options: dict) -> str:
     return "{ " + ", ".join(parts) + " }" if parts else ""
 
 
-def _write_config(cat: Catalogue, values: dict, overrides: dict | None, always) -> str:
+NEEDS_NEWER = "-- threecol-settings: needs newer threecol: "
+
+
+def _setting_line(name: str, key: str, value, missing: set) -> str:
+    line = f"{key} = {_lua(value)},"
+    return NEEDS_NEWER + line if name in missing else line
+
+
+def _write_config(cat: Catalogue, values: dict, overrides: dict | None, always, missing: set) -> str:
     flat, nested = [], {}
     for s in cat.settings:
         if s.name not in values or values[s.name] == s.default and s.name not in always:
             continue
         table, _, key = s.name.rpartition(".")
-        line = f"{key} = {_lua(values[s.name])},"
+        line = _setting_line(s.name, key, values[s.name], missing)
         if table:
             nested.setdefault(table, []).append(line)
         else:
@@ -145,11 +161,11 @@ def _write_config(cat: Catalogue, values: dict, overrides: dict | None, always) 
         _INDENT + "})",
         "end",
         "",
-        *_workspace_rules(cat, overrides or {}),
+        *_workspace_rules(cat, overrides or {}, missing),
     ])
 
 
-def _workspace_rules(cat: Catalogue, overrides: dict) -> list[str]:
+def _workspace_rules(cat: Catalogue, overrides: dict, missing: set) -> list[str]:
     lines = []
     for workspace, opts in overrides.items():
         keys = [s.name for s in cat.settings if s.name in opts]
@@ -160,7 +176,7 @@ def _workspace_rules(cat: Catalogue, overrides: dict) -> list[str]:
             "hl.workspace_rule({",
             _INDENT + f"workspace = {_lua_string(workspace)},",
             _INDENT + "layout_opts = {",
-            *(_INDENT * 2 + f"{name} = {_lua(opts[name])}," for name in keys),
+            *(_INDENT * 2 + _setting_line(name, name, opts[name], missing) for name in keys),
             _INDENT + "},",
             "})",
         ]
@@ -212,11 +228,30 @@ _CLOSE = re.compile(r"\s*\},?$")
 _VALUE = re.compile(r"\s*(\w+) = (.+?),$")
 
 
-def read(cat: Catalogue, text: str) -> dict:
-    settings = {s.name: s for s in cat.settings}
-    values = {}
-    path = []  # the open tables, outermost first
+def _owned(text: str):
+    """The file's lines with a NEEDS_NEWER line's comment taken off: (line, commented out)."""
     for line in text.splitlines():
+        indent = len(line) - len(line.lstrip())
+        if line[indent:].startswith(NEEDS_NEWER):
+            yield line[:indent] + line[indent + len(NEEDS_NEWER):], True
+        else:
+            yield line, False
+
+
+def read(cat: Catalogue, text: str) -> dict:
+    return _read(cat, text)[0]
+
+
+def needs_newer(cat: Catalogue, text: str) -> set[str]:
+    """The settings the file writes as NEEDS_NEWER lines, globally or in a workspace's layout_opts."""
+    return _read(cat, text)[1] | _read_overrides(cat, text)[1]
+
+
+def _read(cat: Catalogue, text: str) -> tuple[dict, set]:
+    settings = {s.name: s for s in cat.settings}
+    values, commented = {}, set()
+    path = []  # the open tables, outermost first
+    for line, out in _owned(text):
         if m := _OPEN.match(line):
             path.append(m[1])
         elif _CLOSE.match(line):
@@ -226,17 +261,23 @@ def read(cat: Catalogue, text: str) -> dict:
             name = ".".join(path[2:] + [m[1]])
             if name in settings and (value := _value(settings[name], m[2])) is not None:
                 values[name] = value
-    return values
+                if out:
+                    commented.add(name)
+    return values, commented
 
 
 _WORKSPACE = re.compile(r"\s*workspace = (\".*\"),$")
 
 
 def read_overrides(cat: Catalogue, text: str) -> dict:
+    return _read_overrides(cat, text)[0]
+
+
+def _read_overrides(cat: Catalogue, text: str) -> tuple[dict, set]:
     settings = {s.name: s for s in cat.settings if s.per_workspace}
-    overrides = {}
+    overrides, commented = {}, set()
     workspace, in_opts = None, False
-    for line in text.splitlines():
+    for line, out in _owned(text):
         if line.startswith("hl.workspace_rule({"):
             workspace, in_opts = None, False
         elif line.startswith("})"):
@@ -250,7 +291,9 @@ def read_overrides(cat: Catalogue, text: str) -> dict:
         elif in_opts and (m := _VALUE.match(line)):
             if m[1] in settings and (value := _value(settings[m[1]], m[2])) is not None:
                 overrides.setdefault(workspace, {})[m[1]] = value
-    return overrides
+                if out:
+                    commented.add(m[1])
+    return overrides, commented
 
 
 _BIND = re.compile(r'hl\.bind\("([^"\\]*)", (.*)\)$')

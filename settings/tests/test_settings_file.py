@@ -5,7 +5,7 @@ import pytest
 
 from catalogue import load
 from keys import Bind
-from settings_file import binds_part, read, read_binds, read_overrides, read_bound, read_unbinds, read_unbound, write
+from settings_file import binds_part, needs_newer, read, read_binds, read_overrides, read_bound, read_unbinds, read_unbound, write
 
 CAT = load()
 
@@ -90,9 +90,79 @@ def test_read_leaves_out_the_settings_the_file_doesnt_set():
 
 def test_read_ignores_lines_it_doesnt_own():
     lua = write(CAT, {"step": 0.07}).replace("step = 0.07,", "step = 0.07,\n            bogus = 3,\n"
-                                              "            -- threecol-settings: needs newer threecol: left_rows = 2,")
+                                              "            -- left_rows = 2,")
 
     assert read(CAT, lua) == {"step": 0.07}
+
+
+# ---- settings the running build lacks (#101) ----
+
+def test_a_setting_the_build_lacks_is_written_as_a_commented_out_line():
+    lua = write(CAT, {"left_width": 0.3, "step": 0.07, "wrap.focus": False, "wrap.swap": False},
+                missing={"step", "wrap.swap"})
+
+    assert lua == HEADER + """
+if hl.get_config("plugin.threecol.left_width") ~= nil then
+    pcall(hl.config, {
+        plugin = {
+            threecol = {
+                left_width = 0.3,
+                -- threecol-settings: needs newer threecol: step = 0.07,
+                wrap = {
+                    focus = false,
+                    -- threecol-settings: needs newer threecol: swap = false,
+                },
+            },
+        },
+    })
+end
+"""
+
+
+def test_a_layout_opts_key_the_build_lacks_is_written_as_a_commented_out_line():
+    lua = write(CAT, {}, {"2": {"left_rows": 2, "centre_master": False}}, missing={"centre_master"})
+
+    assert lua == CONFIG_EMPTY + """
+hl.workspace_rule({
+    workspace = "2",
+    layout_opts = {
+        left_rows = 2,
+        -- threecol-settings: needs newer threecol: centre_master = false,
+    },
+})
+"""
+
+
+def test_commented_out_values_read_back_global_and_per_workspace():
+    values = {"left_width": 0.3, "step": 0.07, "wrap.swap": False, "left_rows": "unlimited"}
+    overrides = {"2": {"left_rows": 2, "centre_master": False}, "name:web": {"centre_master": True}}
+
+    lua = write(CAT, values, overrides, missing={"step", "wrap.swap", "centre_master"})
+
+    assert read(CAT, lua) == values
+    assert read_overrides(CAT, lua) == overrides
+    assert needs_newer(CAT, lua) == {"step", "wrap.swap", "centre_master"}
+
+
+def test_every_setting_commented_out_reads_back():
+    every = {s.name for s in CAT.settings}
+    lua = write(CAT, EVERY_SETTING_CHANGED, missing=every)
+
+    assert read(CAT, lua) == EVERY_SETTING_CHANGED
+    assert needs_newer(CAT, lua) == every
+
+
+def test_a_file_without_commented_out_lines_needs_nothing_newer():
+    assert needs_newer(CAT, write(CAT, EVERY_SETTING_CHANGED, {"2": {"left_rows": 1}})) == set()
+
+
+@pytest.mark.skipif(shutil.which("luac") is None, reason="needs luac")
+def test_the_file_with_commented_out_lines_is_valid_lua(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    every = {s.name for s in CAT.settings}
+    path.write_text(write(CAT, EVERY_SETTING_CHANGED, {"2": {"left_rows": 0, "centre_master": True}}, missing=every))
+
+    subprocess.run(["luac", "-p", str(path)], check=True)
 
 
 # ---- workspace rules ----
