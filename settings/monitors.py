@@ -4,6 +4,7 @@
     for c in choices(found):        # All monitors first, then each monitor
         c.monitor, c.label, c.short, c.why_not
     s = shown(model, setting, c.monitor)   # s.text, s.source (INHERITED, EVERY_MONITOR, None), s.editable
+    names = overridden(model, c.monitor)   # the settings its Monitor override sets
     BINDS_EVERY_MONITOR                    # what a dispatcher's inspector says under a monitor
 
 A monitor is kept by its description, which the Settings file writes as
@@ -98,3 +99,10 @@ def shown(model: Model, setting: Setting, monitor: str | None) -> Shown:
         return Shown(model.text(setting.name), EVERY_MONITOR, False)
     value, source = model.applies(setting.name, monitor)
     return Shown(text_of(value), None if source == (monitor, None) else INHERITED, True)
+
+
+def overridden(model: Model, monitor: str | None) -> set[str]:
+    """The settings `monitor`'s Monitor override sets, which the list marks; none under All monitors."""
+    if monitor is None:
+        return set()
+    return set(model.overrides().get((monitor, None), {}))
