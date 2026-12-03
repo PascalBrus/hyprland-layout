@@ -77,7 +77,7 @@ def install(source: Path, where: Places, commit: str) -> list[Path]:
     for rel in app_files(source):
         put(where.share / rel, copy=source / rel, mode=0o755 if rel.name == NAME else 0o644)
     put(where.share / STAMP, f"{commit}\n")
-    put(where.command, f'#!/bin/sh\nexec python3 "{where.share / NAME}" "$@"\n', mode=0o755)
+    put(where.command, f'#!/bin/sh\nexec python3 -B "{where.share / NAME}" "$@"\n', mode=0o755)
     put(where.icon, copy=source / ICON)
     put(where.desktop, desktop_entry(where))
     listed = where.share / LIST
@@ -111,6 +111,20 @@ def uninstall(where: Places) -> list[Path]:
         except OSError:
             pass  # not empty: something of the user's is in it
     return removed
+
+
+def left_behind(settings: Path | None, require) -> str:
+    """What uninstall leaves, and why the require should go; `require` is a config_locate.Require or None."""
+    if settings is None or not settings.exists():
+        return "No Settings file was found, so nothing is left behind."
+    text = (f"Your Settings file, {settings}, stays: it holds your settings, and you may want them back"
+            " in your own config.")
+    if require is None:
+        return text + " Nothing in your config loads it any more, so you can delete it."
+    return (text + f" {require.where} still loads it with require(\"{require.module}\"). Remove that line, and"
+            " the marker above it, so that Hyprland stops applying the app's settings. Delete the Settings file"
+            " only once the line is gone: while the line is there, a missing file stops Hyprland reading the"
+            " rest of your config.")
 
 
 def stamp(here: Path) -> str | None:

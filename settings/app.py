@@ -25,6 +25,7 @@ import clashes  # noqa: E402
 import errors  # noqa: E402
 import history  # noqa: E402
 import hypr  # noqa: E402
+import installer  # noqa: E402
 import lua_import  # noqa: E402
 import resolve  # noqa: E402
 import saving  # noqa: E402
@@ -1441,19 +1442,10 @@ class Window(Adw.ApplicationWindow):
         self.check_require()
         self.toasts.add_toast(Adw.Toast(title=f"Added the line to {self.entry.name}; the old file is in {backup}"))
 
-    def ask(self, heading, body, text, act):
+    def ask(self, heading, body, text, act, act_label="Add it for me"):
         """The consent dialog: Add it for me (act; None when the app can't) or Copy line (text)."""
-        dialog = Adw.AlertDialog(heading=heading, body=body)
-        dialog.add_response("cancel", "Not now")
-        dialog.add_response("copy", "Copy line")
-        choices = {"copy": lambda: self.copy(text)}
-        if act is not None:
-            dialog.add_response("add", "Add it for me")
-            dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
-            dialog.set_default_response("add")
-            choices["add"] = act
-        dialog.set_close_response("cancel")
-        dialog.connect("response", lambda _d, choice: self.answer(choice))
+        dialog, choices = consent_dialog(heading, body, act, act_label, self.answer)
+        choices["copy"] = lambda: self.copy(text)
         self.consent = (dialog, choices)
         dialog.present(self)
 
@@ -1525,6 +1517,112 @@ class Window(Adw.ApplicationWindow):
         self.toasts.add_toast(Adw.Toast(title=f"Moved the Settings file to {new}"))
 
 
+def consent_dialog(heading, body, act, act_label, answer):
+    """An Adw.AlertDialog with Not now, Copy line and, when `act` isn't None, `act_label`.
+
+    Returns the dialog and {response: what it does}, without "copy" (the
+    caller's). Every response goes through `answer(response)`, which is also
+    what the consent action calls for the live checks.
+    """
+    dialog = Adw.AlertDialog(heading=heading, body=body)
+    dialog.add_response("cancel", "Not now")
+    dialog.add_response("copy", "Copy line")
+    choices = {}
+    if act is not None:
+        dialog.add_response("add", act_label)
+        dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("add")
+        choices["add"] = act
+    dialog.set_close_response("cancel")
+    dialog.connect("response", lambda _d, choice: answer(choice))
+    return dialog, choices
+
+
+def remove_line_dialog(require, state, answer, removed, failed):
+    """The consent dialog that offers to remove the require on uninstall (#96)."""
+    why = config_locate.cant_edit(require.file)
+    body = (f"{require.where} loads the Settings file, which stays, with:\n\n{config_locate.MARKER}\n"
+            f'require("{require.module}")\n\nWhile it is there Hyprland keeps applying the app\'s settings, and'
+            " deleting the Settings file would stop Hyprland reading the rest of your config. ")
+    if why:
+        body += f"The app can't remove it: {why}. Copy the line and remove it by hand."
+    else:
+        body += f"The app removes it for you, after a backup in {state}, or you copy it and remove it yourself."
+
+    def remove():
+        try:
+            removed(config_locate.remove_require(require, state))
+        except (OSError, ValueError) as e:
+            failed(f"Couldn't remove the line: {getattr(e, 'strerror', None) or e}")
+    return consent_dialog("Remove the line that loads the Settings file?", body, None if why else remove,
+                          "Remove it for me", answer)
+
+
+class Uninstaller(Adw.Application):
+    """threecol-settings --uninstall's consent dialog, in a window of its own."""
+
+    def __init__(self, require, state):
+        super().__init__(application_id=APP_ID + ".Uninstall", flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.require, self.state = require, state
+        self.consent = None
+        self.copied = False
+        # Its responses, also on D-Bus for the live checks (README § Dialogs).
+        answer = Gio.SimpleAction.new("consent", GLib.VariantType.new("s"))
+        answer.connect("activate", lambda _a, choice: self.answer(choice.get_string()))
+        self.add_action(answer)
+
+    def do_activate(self):
+        if self.consent is not None:
+            return
+        self.hold()
+        line = f'require("{self.require.module}")'
+        dialog, choices = remove_line_dialog(self.require, self.state, self.answer,
+                                             lambda backup: print(f"Removed the line; the old file is in {backup}"),
+                                             lambda why: print(why, file=sys.stderr))
+        choices["copy"] = lambda: self.copy(line)
+        self.consent = (dialog, choices)
+        dialog.present(None)
+
+    def answer(self, choice):
+        if self.consent is None or self.consent[0] is None:
+            return
+        (dialog, choices), self.consent = self.consent, (None, {})
+        dialog.force_close()
+        if choice in choices:
+            choices[choice]()
+        if not self.copied:
+            self.release()
+
+    def copy(self, line):
+        """Copy the line, and stay until something else takes the clipboard (Wayland's copy lives in its owner)."""
+        clipboard = Gdk.Display.get_default().get_clipboard()
+        clipboard.set(line)
+        print(f"Copied {line}: remove it from {self.require.where} by hand")
+        self.copied = True
+        clipboard.connect("changed", lambda c: None if c.is_local() else self.release())
+        GLib.timeout_add_seconds(120, lambda: self.release() or False)
+
+
+def uninstall(environ) -> int:
+    """threecol-settings --uninstall: remove the installed app, then offer to remove the require."""
+    where = installer.Places(environ)
+    if not installer.installed(where):
+        print(f"threecol-settings isn't installed in {where.share}: nothing to remove", file=sys.stderr)
+        return 1
+    settings, require = None, None
+    located = config_locate.locate(None, environ)
+    if located.entry is not None and located.entry.exists():
+        cat = catalogue.load()
+        settings = config_locate.settings_file_in(located.entry, lua_import.read(cat, located.entry))
+        require = config_locate.find_require(lua_import.read(cat, located.entry, skip=settings), settings)
+    removed = installer.uninstall(where)
+    print(f"Uninstalled the Settings app: removed {len(removed)} files.")
+    print(installer.left_behind(settings, require))
+    if require is not None and (environ.get("WAYLAND_DISPLAY") or environ.get("DISPLAY")):
+        Uninstaller(require, config_locate.state_dir(environ)).run([sys.argv[0]])
+    return 0
+
+
 def _not_applied(value) -> str:
     return f"Saved as {text_of(value)}, not applied until you update"
 
@@ -1546,6 +1644,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     GLib.set_prgname("threecol-settings")
     GLib.set_application_name(TITLE)
+    if args.uninstall:
+        return uninstall(os.environ)
     return App(config_locate.locate(args.config, os.environ), args.select).run([sys.argv[0]])
 
 

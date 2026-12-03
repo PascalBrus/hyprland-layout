@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+import settings_file
+
 SETTINGS = Path(__file__).resolve().parents[1]
 INSTALL = SETTINGS / "install.sh"
 APP_ID = "io.github.PascalBrus.ThreecolSettings"
@@ -19,6 +21,13 @@ APP_ID = "io.github.PascalBrus.ThreecolSettings"
 def files(home: Path) -> set[str]:
     """Everything under home, relative, directories included."""
     return {str(p.relative_to(home)) for p in home.rglob("*")}
+
+
+def left(home: Path) -> set[str]:
+    """files(home) after the app ran, without the empty ~/.cache that loading GTK makes."""
+    cache = home / ".cache"
+    assert not cache.exists() or not any(cache.iterdir())
+    return files(home) - {".cache"}
 
 
 def env_for(home: Path, path=None, **more) -> dict:
@@ -72,3 +81,62 @@ def test_the_installed_command_runs_the_installed_copy(home):
 
     assert shown.returncode == 0, shown.stderr
     assert "--uninstall" in shown.stdout
+
+
+def test_a_reinstall_leaves_nothing_of_the_earlier_one_behind(home):
+    install(home)
+    first = files(home)
+    (home / ".local/share/threecol-settings/dropped.py").write_text("# a module a newer app no longer has\n")
+    listed = home / ".local/share/threecol-settings/installed.json"
+    listed.write_text(listed.read_text().replace('"files": [', f'"files": [\n "{listed.parent}/dropped.py",'))
+
+    assert install(home).returncode == 0
+    assert files(home) == first
+
+
+def test_if_installed_does_nothing_on_a_clean_home(home):
+    done = install(home, "--if-installed")
+
+    assert done.returncode == 0
+    assert files(home) == set()
+
+
+def test_if_installed_refreshes_an_install(home):
+    install(home)
+    stamp = home / ".local/share/threecol-settings/commit"
+    stamp.write_text("an older commit\n")
+
+    assert install(home, "--if-installed").returncode == 0
+    assert stamp.read_text().strip() == head()
+
+
+def uninstall(home, **env):
+    return subprocess.run([str(home / ".local/bin/threecol-settings"), "--uninstall"], env=env_for(home, **env),
+                          capture_output=True, text=True)
+
+
+def test_uninstall_on_a_clean_home_leaves_it_clean(home):
+    install(home)
+
+    done = uninstall(home)
+
+    assert done.returncode == 0, done.stderr
+    assert left(home) == set()
+
+
+def test_uninstall_leaves_the_settings_file_and_says_why_the_require_should_go(home):
+    hypr = home / ".config/hypr"
+    hypr.mkdir(parents=True)
+    config = '-- mine\n\n-- threecol Settings app: keep this line last\nrequire("threecol-settings")\n'
+    (hypr / "hyprland.lua").write_text(config)
+    (hypr / "threecol-settings.lua").write_text(settings_file.HEADER + "\n")
+    install(home)
+
+    done = uninstall(home)  # no display: no dialog, the line to remove is printed
+
+    assert done.returncode == 0, done.stderr
+    assert left(home) == {".config", ".config/hypr", ".config/hypr/hyprland.lua",
+                           ".config/hypr/threecol-settings.lua"}
+    assert (hypr / "hyprland.lua").read_text() == config
+    assert f"{hypr / 'threecol-settings.lua'}, stays" in done.stdout
+    assert 'require("threecol-settings")' in done.stdout and "hyprland.lua:4" in done.stdout
