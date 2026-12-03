@@ -234,8 +234,8 @@ class Window(Adw.ApplicationWindow):
         uninstall = Gio.SimpleAction.new("uninstall", None)
         uninstall.connect("activate", lambda *_: self.ask_uninstall())
         self.add_action(uninstall)
-        # #126: the monitor selector's radio items: a description, "" for All
-        # monitors. On D-Bus for the live checks.
+        # #126: the state of the monitor selector's radio items: a description,
+        # "" for All monitors.
         self.view_action = Gio.SimpleAction.new_stateful("view-monitor", GLib.VariantType.new("s"),
                                                          GLib.Variant("s", ""))
         self.view_action.connect("change-state", lambda _a, to: self.view_monitor(to.get_string() or None))
@@ -243,14 +243,10 @@ class Window(Adw.ApplicationWindow):
         unavailable = Gio.SimpleAction.new("monitor-unavailable", None)
         unavailable.set_enabled(False)  # greys out the monitors that can't be picked
         self.add_action(unavailable)
-        # #129: Add a monitor… asks for a description; add-monitor-as takes it
-        # straight away, for the live checks.
+        # #129: the selector's Add a monitor… asks for a description.
         add_monitor = Gio.SimpleAction.new("add-monitor", None)
         add_monitor.connect("activate", lambda *_: self.ask_monitor())
         self.add_action(add_monitor)
-        add_monitor_as = Gio.SimpleAction.new("add-monitor-as", GLib.VariantType.new("s"))
-        add_monitor_as.connect("activate", lambda _a, text: self.add_monitor(text.get_string()))
-        self.add_action(add_monitor_as)
 
         self.title = Adw.WindowTitle(title=TITLE)
         header = Adw.HeaderBar(title_widget=self.title)
