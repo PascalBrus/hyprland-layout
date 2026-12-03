@@ -14,10 +14,10 @@ write() gives the header, then pcall(hl.config, {...}) holding the values
 that differ from the Catalogue default, plus those in `always`: the settings
 the user's own files also set, so Save overrides them even back to the
 default. The pcall keeps a Lua error in that call from stopping the rest of
-the file. It doesn't hide threecol being missing: Hyprland 0.57.2's
+the file. It runs only once threecol is loaded (GUARD): Hyprland 0.57.2's
 hl.config doesn't raise on a plugin.threecol key it doesn't know, it lists
-"unknown config key" in its config errors and goes on (checked live). threecol
-registers nothing under hl.plugin, so there is no Lua test for it. Then one
+"unknown config key" in its config errors and goes on (checked live), and
+Hyprland runs the config once before it loads plugins. Then one
 hl.workspace_rule per workspace with overrides: the user's exact workspace
 string and layout_opts, nothing else, so Hyprland merges it field by field
 with the user's own rule for that string. A workspace with no overrides is
@@ -43,6 +43,12 @@ from keys import DESCRIPTION, FIXED, SWITCHES, Bind, ComboError, key_string, par
 HEADER = "-- Written by threecol-settings; edits here are overwritten on Save."
 
 _INDENT = "    "
+# hl.config only once threecol is loaded. Before (Hyprland runs the config
+# once before hyprpm or hl.plugin.load loads a plugin) every plugin.threecol
+# key would be listed as a config error and flash the error overlay;
+# hl.get_config gives nil for an option no plugin registered (checked live on
+# 0.57.2, live113.py). left_width is in every threecol build.
+GUARD = 'if hl.get_config("plugin.threecol.left_width") ~= nil then'
 
 
 def write(cat: Catalogue, values: dict, overrides: dict | None = None, binds: dict | None = None,
@@ -125,17 +131,19 @@ def _write_config(cat: Catalogue, values: dict, overrides: dict | None, always) 
     body = list(flat)
     for table, lines in nested.items():
         body += [f"{table} = {{", *(_INDENT + line for line in lines), "},"]
-    inner = _INDENT * 3
+    inner = _INDENT * 4
     return "\n".join([
         HEADER,
         "",
-        "pcall(hl.config, {",
-        _INDENT + "plugin = {",
-        _INDENT * 2 + "threecol = {",
+        GUARD,
+        _INDENT + "pcall(hl.config, {",
+        _INDENT * 2 + "plugin = {",
+        _INDENT * 3 + "threecol = {",
         *(inner + line for line in body),
+        _INDENT * 3 + "},",
         _INDENT * 2 + "},",
-        _INDENT + "},",
-        "})",
+        _INDENT + "})",
+        "end",
         "",
         *_workspace_rules(cat, overrides or {}),
     ])

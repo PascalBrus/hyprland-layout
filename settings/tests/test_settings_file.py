@@ -25,18 +25,20 @@ def test_writes_only_the_values_that_differ_from_the_default():
     lua = write(CAT, {"left_width": 0.3, "right_width": 0.25, "right_rows": 2, "wrap.focus": False, "fill_first": "right"})
 
     assert lua == HEADER + """
-pcall(hl.config, {
-    plugin = {
-        threecol = {
-            left_width = 0.3,
-            right_rows = 2,
-            fill_first = "right",
-            wrap = {
-                focus = false,
+if hl.get_config("plugin.threecol.left_width") ~= nil then
+    pcall(hl.config, {
+        plugin = {
+            threecol = {
+                left_width = 0.3,
+                right_rows = 2,
+                fill_first = "right",
+                wrap = {
+                    focus = false,
+                },
             },
         },
-    },
-})
+    })
+end
 """
 
 
@@ -46,24 +48,26 @@ def test_a_setting_the_users_files_also_set_is_written_even_at_its_default():
     lua = write(CAT, values, always={"left_width", "wrap.focus", "fill_first"})
 
     assert lua == HEADER + """
-pcall(hl.config, {
-    plugin = {
-        threecol = {
-            left_width = 0.25,
-            fill_first = "left",
-            wrap = {
-                focus = true,
+if hl.get_config("plugin.threecol.left_width") ~= nil then
+    pcall(hl.config, {
+        plugin = {
+            threecol = {
+                left_width = 0.25,
+                fill_first = "left",
+                wrap = {
+                    focus = true,
+                },
             },
         },
-    },
-})
+    })
+end
 """
 
 
 def test_all_defaults_write_an_empty_threecol_table():
     lua = write(CAT, {s.name: s.default for s in CAT.settings})
 
-    assert "threecol = {\n        },\n" in lua
+    assert "threecol = {\n            },\n" in lua
     assert lua.startswith(HEADER)
 
 
@@ -94,12 +98,14 @@ def test_read_ignores_lines_it_doesnt_own():
 # ---- workspace rules ----
 
 CONFIG_EMPTY = HEADER + """
-pcall(hl.config, {
-    plugin = {
-        threecol = {
+if hl.get_config("plugin.threecol.left_width") ~= nil then
+    pcall(hl.config, {
+        plugin = {
+            threecol = {
+            },
         },
-    },
-})
+    })
+end
 """
 
 
