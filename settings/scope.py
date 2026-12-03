@@ -7,11 +7,17 @@
     s.selector                # the rule's workspace string: "3", "m[desc:m]", "r[3-3] m[desc:m]"
     s.title(names)            # "Workspace 3", "name:web", "eDP-1", "Workspace 3 on eDP-1"
     parse(selector)           # the Scope a rule's workspace string writes; None: another m[…] rule
+    layers(monitor, workspace)  # the scopes that apply there, weakest first
     numbered(workspace)       # a positive workspace number
     workspace_title(workspace)  # "Workspace 3", "name:web"
 
 A Scope is a tuple, so (None, "3") == Scope(None, "3") and either finds the
 other in a dict; Scope(*key) gives a plain key its kind.
+
+layers is the one place the order lives: global, then the Workspace
+override, then the Monitor override, then the Monitor workspace override,
+later winning, as Hyprland merges matching workspace rules in config order
+and the Settings file writes them in that order.
 """
 
 import re
@@ -66,6 +72,13 @@ def parse(selector: str) -> Scope | None:
     if "m[" in selector:
         return None
     return Scope(None, selector)
+
+
+def layers(monitor: str | None, workspace: str | None) -> list[Scope]:
+    """The scopes whose overrides apply to `workspace` on `monitor`, weakest first, each once.
+    monitor None: under All monitors; workspace None: on the monitor, no workspace in particular."""
+    found = (Scope(None, workspace), Scope(monitor, None), Scope(monitor, workspace))
+    return [s for s in dict.fromkeys(found) if s.kind is not None]
 
 
 def numbered(workspace: str) -> bool:

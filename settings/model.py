@@ -37,7 +37,7 @@ stays listed until Save, even with no overrides left; Save drops it.
 from catalogue import Catalogue, Dispatcher, valid
 from clashes import Move, take, undo
 from keys import DESCRIPTION, FIXED, SWITCHES, Bind, ComboError, parse
-from scope import MONITOR_WORKSPACE, WORKSPACE, Scope, numbered
+from scope import MONITOR_WORKSPACE, WORKSPACE, Scope, layers, numbered
 
 # Fractions are kept to this many places, so 0.1 + 0.15 from a control
 # equals a typed 0.25.
@@ -139,12 +139,11 @@ class Model:
     def applies(self, name: str, monitor: str | None = None, workspace: str | None = None):
         """What applies to the workspace on the monitor, and the scope it comes from (None: global).
 
-        The global value, then (None, workspace), then (monitor, None), then
-        (monitor, workspace), later winning, as Hyprland merges the rules.
+        The global value, then each of scope.layers(monitor, workspace), later winning.
         """
         found = self._values[name], None
-        for scope in ((None, workspace), (monitor, None), (monitor, workspace)):
-            if scope != (None, None) and (value := self.override(scope, name)) is not None:
+        for scope in layers(monitor, workspace):
+            if (value := self.override(scope, name)) is not None:
                 found = value, scope
         return found
 

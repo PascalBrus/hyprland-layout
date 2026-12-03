@@ -35,7 +35,7 @@ import math
 from dataclasses import dataclass, field, replace
 
 from model import PLACES, text_of
-from scope import MONITOR, MONITOR_WORKSPACE, WORKSPACE, Scope
+from scope import MONITOR, MONITOR_WORKSPACE, WORKSPACE, Scope, layers
 
 CENTRE_NEEDS_SIDES = "centre_needs_sides"
 CENTRE_EQUAL_WIDTHS = "centre_equal_widths"
@@ -94,17 +94,15 @@ def warnings(values: dict, overrides: dict) -> list[RuleWarning]:
     """Every warning, each once (overrides: Scope -> layout_opts, as Model.overrides()).
 
     The globals are resolved alone, then each place an override applies to,
-    with its scopes merged in the order of Model.applies: each Workspace
+    with its scopes merged in the order of scope.layers: each Workspace
     override; each monitor's Monitor override, alone and over each Workspace
     override; each Monitor workspace override. A warning another place
     already found (where aside) isn't repeated, so a global one shows once.
     """
     out = list(resolve(values, {}).warnings)
     for where in _places(overrides):
-        monitor, workspace = where
-        scopes = dict.fromkeys(((None, workspace), (monitor, None), (monitor, workspace)))
-        layers = [(scope, overrides.get(scope) or {}) for scope in scopes if scope != (None, None)]
-        for w in _resolve(values, layers, where).warnings:
+        merged = [(scope, overrides.get(scope) or {}) for scope in layers(*where)]
+        for w in _resolve(values, merged, where).warnings:
             if all(replace(w, where=None) != replace(o, where=None) for o in out):
                 out.append(w)
     return out

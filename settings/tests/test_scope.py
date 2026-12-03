@@ -1,6 +1,6 @@
 import pytest
 
-from scope import MONITOR, MONITOR_WORKSPACE, WORKSPACE, Scope, parse
+from scope import MONITOR, MONITOR_WORKSPACE, WORKSPACE, Scope, layers, parse
 
 BOE = "BOE 0x0BCA"
 
@@ -31,3 +31,9 @@ def test_a_scope_is_the_plain_tuple_it_holds():
                                       f"m[desc:{BOE}]]", "m[desc: ]"])
 def test_any_other_monitor_rule_writes_no_scope(selector):
     assert parse(selector) is None
+
+
+def test_the_scopes_on_a_workspace_and_monitor_apply_workspace_then_monitor_then_both():
+    assert layers(BOE, "3") == [(None, "3"), (BOE, None), (BOE, "3")]
+    assert layers(None, "3") == [(None, "3")]
+    assert layers(BOE, None) == [(BOE, None)]
