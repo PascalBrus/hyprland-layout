@@ -25,8 +25,9 @@ overrides, the combos per Bind target, and what is unsaved.
     m.saved_combos(), m.label(lua), m.unbind()
 
 A Monitor workspace override's workspace is a positive number
-(numbered(workspace)), and only
-per-workspace settings take overrides, in any scope.
+(numbered(workspace)), a new Workspace override's workspace holds no m[…]
+(a monitor's rule: pick the monitor instead), and only per-workspace
+settings take overrides, in any scope.
 
 A value differs from its saved one or it doesn't: changing a value back
 makes it clean again; the same goes for a Bind target's combos. A scope
@@ -122,7 +123,7 @@ class Model:
         return list(self._overrides)
 
     def add_scope(self, scope: Scope) -> None:
-        _check(scope)
+        _check(scope, new=scope not in self._overrides)
         self._overrides.setdefault(scope, {})
 
     def override(self, scope: Scope, name: str):
@@ -132,7 +133,7 @@ class Model:
         setting = self._settings[name]
         if not setting.per_workspace:
             raise ValueError(f"{name} is global only")
-        _check(scope)
+        _check(scope, new=scope not in self._overrides)
         value = _normal(setting, value)
         if not valid(setting, value):
             raise ValueError(f"{name}: {value!r} is not a value it can take")
@@ -270,8 +271,12 @@ def numbered(workspace: str) -> bool:
     return re.fullmatch(r"[1-9][0-9]*", workspace) is not None
 
 
-def _check(scope: Scope) -> None:
-    """ValueError unless the scope can be written as a Hyprland workspace rule."""
+def _check(scope: Scope, new: bool = True) -> None:
+    """ValueError unless the scope can be written as a Hyprland workspace rule.
+
+    A new Workspace override can't hold an m[…] selector: that is a monitor's
+    rule, picked in the monitor selector. One a saved file already has stays.
+    """
     monitor, workspace = scope
     if monitor is None and workspace is None:
         raise ValueError("an override needs a monitor or a workspace")
@@ -285,6 +290,9 @@ def _check(scope: Scope) -> None:
                              "Give it a Workspace override under All monitors instead")
     elif workspace is not None and not workspace.strip():
         raise ValueError("a workspace needs a name or number")
+    elif workspace is not None and new and "m[" in workspace:
+        raise ValueError(f"a Workspace override can't hold a monitor rule like {workspace!r}: "
+                         "pick the monitor in the monitor selector at the left of the header bar instead")
 
 
 def _normal(setting, value):

@@ -185,7 +185,7 @@ def _selector(scope) -> str:
     return f"r[{workspace}-{workspace}] m[desc:{monitor}]"
 
 
-_MONITOR = re.compile(r"(?:r\[([1-9][0-9]*)-\1\] )?m\[desc:([^\]]*\S[^\]]*)\]")
+_MONITOR = re.compile(r"(?:r\[([1-9][0-9]*)-\1\] )?m\[desc:([^\]]*[^\]\s][^\]]*)\]")
 
 
 def _scope(selector: str):

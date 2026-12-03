@@ -404,6 +404,28 @@ def test_a_named_workspace_under_a_monitor_is_refused_with_a_pointer_to_all_moni
                             "Give it a Workspace override under All monitors instead")
 
 
+@pytest.mark.parametrize("workspace", ["m[desc:BOE]", "r[3-3] m[desc:BOE]", "m[DP-1]", "1 m[desc:X]"])
+def test_a_workspace_override_with_a_monitor_selector_is_refused_with_a_pointer_to_the_monitor_selector(
+        workspace):
+    m = Model(CAT, {})
+
+    with pytest.raises(ValueError) as e:
+        m.add_scope((None, workspace))
+    with pytest.raises(ValueError):
+        m.set_override((None, workspace), "left_rows", 0)
+
+    assert "monitor selector" in str(e.value)
+    assert m.scopes() == [] and not m.dirty
+
+
+def test_a_saved_workspace_override_with_a_monitor_selector_can_still_be_changed():
+    m = Model(CAT, {}, {(None, "m[desc:A] x"): {"left_rows": 1}})
+
+    m.set_override((None, "m[desc:A] x"), "left_rows", 2)
+
+    assert m.override((None, "m[desc:A] x"), "left_rows") == 2
+
+
 def test_a_scope_names_a_monitor_or_a_workspace():
     m = Model(CAT, {})
 
