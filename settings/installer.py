@@ -25,7 +25,7 @@ NAME = "threecol-settings"
 LIST = "installed.json"
 STAMP = "commit"
 ICON = "icon.svg"
-# What isn't the app: its tests, their setup and the GIF build.
+# What isn't the app: the tests' setup (conftest.py) and the installer itself (install.sh).
 SKIP = {"conftest.py", "install.sh"}
 
 

@@ -1,7 +1,7 @@
 """Sorting Hyprland's config errors after a Save (#98).
 
     before = errors.listed(reply)       # hyprctl -j configerrors, read before Save
-    found = errors.sort(before, after, settings_path)
+    found = errors.sort(before, after, path)  # path: the Settings file
     found.settings_file, found.lines    # red banner: from the Settings file, its line numbers
     found.elsewhere, errors.places(...) # yellow banner: new since Save, from the user's files
     found.old                           # there before Save: only the menu item
