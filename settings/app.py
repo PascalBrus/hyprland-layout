@@ -1699,7 +1699,7 @@ def uninstall(environ) -> int:
         require = config_locate.find_require(lua_import.read(cat, located.entry, skip=settings), settings)
     removed = installer.uninstall(where)
     print(f"Uninstalled the Settings app: removed {len(removed)} files.")
-    print(installer.left_behind(settings, require))
+    print(installer.left_behind(settings, require), flush=True)
     if require is not None and (environ.get("WAYLAND_DISPLAY") or environ.get("DISPLAY")):
         Uninstaller(require, config_locate.state_dir(environ)).run([sys.argv[0]])
     return 0
