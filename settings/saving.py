@@ -1,11 +1,12 @@
 """The Save flow (#98): write the Settings file in place, wait for Hyprland's
 reload, and sort the errors it lists then.
 
-    flow = Saving(hypr)              # anything with running(), autoreload(), config_errors()
+    flow = Saving(hypr, history)     # hypr: anything with running(), autoreload(), config_errors()
     toast = flow.save(path, text)    # OSError if it can't be written
     flow.waiting                     # "reload": the app waits TIMEOUT s for configreloaded
     toast = flow.reloaded()          # on each configreloaded (socket2)
     toast = flow.timed_out()         # TIMEOUT s after a Save that's still "reload"
+    outside_edit(disk, known, dirty) # the Settings file changed on disk: "reload", "ask" or None
 
 Each returns the toast to show, or None. The app reads the rest from the
 flow: `found` (errors.Sorted) for the banners, `errors` for the menu item.
@@ -23,8 +24,9 @@ TIMEOUT = 3  # seconds to wait for configreloaded with autoreload on
 
 
 class Saving:
-    def __init__(self, hypr):
+    def __init__(self, hypr, history=None):
         self.hypr = hypr
+        self.history = history  # a history.History: the file before each Save that changes it
         self.autoreload = hypr.autoreload()  # misc.disable_autoreload is off
         self.errors = hypr.config_errors()  # Hyprland's list now: the menu item
         # What Hyprland is to do with the last Save: "reload" within TIMEOUT s,
@@ -50,6 +52,8 @@ class Saving:
         except (OSError, UnicodeDecodeError):
             old = None
         path.parent.mkdir(parents=True, exist_ok=True)
+        if self.history is not None and old is not None and old != text:
+            self.history.keep(old)
         try:
             _write(path, text)
         except OSError:
@@ -93,6 +97,19 @@ class Saving:
         toast = self.save(path, text)
         self.previous = None  # not the file that failed again
         return toast
+
+
+def outside_edit(disk: str | None, known: str | None, dirty: bool) -> str | None:
+    """What the app does when the file on disk reads `disk` and it last knew `known`.
+
+    "reload" takes the file quietly; "ask" offers Reload / Keep mine, since
+    reloading would throw unsaved changes away. The app's own writes read
+    back as `known`, and a file removed or unreadable (None) is left alone:
+    Save writes it again.
+    """
+    if disk is None or disk == known:
+        return None
+    return "ask" if dirty else "reload"
 
 
 def _write(path: Path, text: str) -> None:

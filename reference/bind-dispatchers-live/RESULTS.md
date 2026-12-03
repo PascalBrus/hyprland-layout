@@ -274,6 +274,26 @@ Probed in the nested instance: `hyprctl -j configerrors` names a file as `<path>
 Also rerun, all PASS: `live110.py` 5/5, `live113.py` 7/7, `live105.py` 6/6, `live106.py` 4/4, `live108.py` 3/3, `live111.py` 3/3, `live112.py` 2/2.
 
 
+## #115: history, Undo Save, Discard, closing and outside edits (2026-12-03)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from branch `ticket/115` (on `settings-app-103-rest`), `live115.py all`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `undo_save_and_restore_come_in_unsaved` | Two Saves keep the defaults and then the 0.32 file in `nest/state/threecol-settings/history`; the Save toast has **Undo Save**; Undo Save brings 0.32 back as "Unsaved changes" and Restore of the oldest version brings 0.25, both leaving the 0.34 file on disk untouched | PASS |
+| `menu_has_discard_and_restore` | The menu lists **Discard changes** and **Restore earlier version…**; Discard turns 0.31 back to the saved 0.25 and the header to Saved | PASS |
+| `close_asks_with_unsaved_changes` | The header's Close with an unsaved change: a dialog; Cancel keeps the window and its change; Discard closes without writing; Save writes 0.33 and closes; with nothing unsaved it closes at once | PASS |
+| `autoreload_off_saved_closes_without_asking` | `misc.disable_autoreload`, "Saved, not applied yet": Close closes with no dialog | PASS |
+| `outside_edit_with_nothing_unsaved_reloads` | The file rewritten in place to 0.38: the app shows 0.38, Saved, the "changed outside the app; loaded it" toast, and keeps nothing in history | PASS |
+| `outside_edit_with_unsaved_changes_keep_mine` | 0.31 unsaved, the file rewritten to 0.37: the **Reload** / **Keep mine** bar; Keep mine keeps 0.31 unsaved; Save writes 0.31 and the newest history copy is the outside 0.37 file | PASS |
+| `outside_edit_with_unsaved_changes_reload` | 0.31 unsaved, the file rewritten to 0.36: Reload shows 0.36 and Saved | PASS |
+
+**Found (and fixed):** a separate Undo Save toast queued in front of Save's own toast, so "Saved" showed only after its 10 s and `live114.py saved_once_reloaded` failed. Undo Save is now the button of the toast that says how the Save went.
+
+Also rerun, all PASS: `live114.py` 5/5, `live113.py` 7/7, `live98.py` 2/2.
+
+
 ## #116: older or missing plugin builds (2026-12-03)
 
 - Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.

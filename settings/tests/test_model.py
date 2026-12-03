@@ -45,6 +45,26 @@ def test_revert_goes_back_to_the_saved_value():
     assert not m.dirty
 
 
+def test_discard_goes_back_to_the_saved_file_everywhere():
+    focus_left = 'hl.dsp.focus({ direction = "left" })'
+    m = Model(CAT, {"left_rows": 2}, {"3": {"left_width": 0.3}}, {focus_left: [Bind("SUPER + H", {})]}, ["SUPER, H"])
+    m.set("left_rows", 1)
+    m.add_workspace("5")
+    m.set_override("5", "left_rows", 0)
+    m.clear_override("3", "left_width")
+    m.remove_combo(focus_left, 0)
+    m.take(m.values(), m.overrides(), m.binds(), [])
+
+    m.discard()
+
+    assert not m.dirty
+    assert m.value("left_rows") == 2
+    assert m.workspaces() == ["3"]
+    assert m.override("3", "left_width") == 0.3
+    assert [b.combo for b in m.combos(focus_left)] == ["SUPER + H"]
+    assert m.unbind() == ["SUPER, H"]
+
+
 def test_saving_makes_the_current_values_the_saved_ones():
     m = Model(CAT, {})
     m.set("wrap.move", False)

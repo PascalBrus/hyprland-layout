@@ -3,13 +3,14 @@
     python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows]
 
 The thin GTK layer over catalogue, model, controls, per_workspace, search,
-settings_file, resolve, lua_import, clashes, config_locate, errors, saving and detect. It isn't unit-tested; it is
+settings_file, resolve, lua_import, clashes, config_locate, errors, saving, history and detect. It isn't unit-tested; it is
 checked by running it.
 """
 
 import argparse
 import os
 import sys
+import time
 from pathlib import Path
 
 import gi
@@ -22,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import catalogue  # noqa: E402
 import clashes  # noqa: E402
 import errors  # noqa: E402
+import history  # noqa: E402
 import hypr  # noqa: E402
 import lua_import  # noqa: E402
 import resolve  # noqa: E402
@@ -51,6 +53,7 @@ CSS = """
 .gif-placeholder { min-height: 180px; }
 banner.save-errors > revealer > widget { background-color: alpha(@error_color, 0.35); }
 banner.config-warnings > revealer > widget { background-color: alpha(@warning_color, 0.35); }
+revealer.outside-edit > box { background-color: alpha(@warning_color, 0.35); }
 """
 
 
@@ -147,7 +150,10 @@ class Window(Adw.ApplicationWindow):
         self.move_toast = None  # the "taken from · Undo" toast while it shows
         # What a saved Settings file unbinds and binds, until Hyprland has loaded it.
         self.pending_binds = None
-        self.saving = saving.Saving(hypr)
+        self.saving = saving.Saving(hypr, history.History(self.state / "history"))
+        self.known = self.saved_text  # the Settings file as the app last knew it on disk
+        self.monitor = None  # the Gio.FileMonitor on the Settings file
+        self.undo_offer = False  # the next Save toast has Undo Save
         self.detected = detect.detect(self.cat, hypr)  # which settings the running threecol build has
         self.timer = None  # the GLib source of the wait for a Save's reload
         self.events = self._watch_reloads()
@@ -185,6 +191,25 @@ class Window(Adw.ApplicationWindow):
         move_to = Gio.SimpleAction.new("move-settings-to", GLib.VariantType.new("s"))
         move_to.connect("activate", lambda _a, where: self.move_settings(Path(where.get_string())))
         self.add_action(move_to)
+        # #115: Discard changes, Undo Save, Restore earlier version… and the
+        # outside-edit bar's buttons; restore-version-at (a history path) and
+        # outside ("reload"/"keep") are for the live checks too.
+        self.discard_action = Gio.SimpleAction.new("discard", None)
+        self.discard_action.connect("activate", lambda *_: self.discard())
+        self.add_action(self.discard_action)
+        self.undo_save_action = Gio.SimpleAction.new("undo-save", None)
+        self.undo_save_action.connect("activate", lambda *_: self.undo_save())
+        self.undo_save_action.set_enabled(False)
+        self.add_action(self.undo_save_action)
+        versions = Gio.SimpleAction.new("restore-version", None)
+        versions.connect("activate", lambda *_: self.show_versions())
+        self.add_action(versions)
+        version_at = Gio.SimpleAction.new("restore-version-at", GLib.VariantType.new("s"))
+        version_at.connect("activate", lambda _a, at: self.restore_version(Path(at.get_string())))
+        self.add_action(version_at)
+        outside = Gio.SimpleAction.new("outside", GLib.VariantType.new("s"))
+        outside.connect("activate", lambda _a, choice: self.answer_outside(choice.get_string()))
+        self.add_action(outside)
         config_errors = Gio.SimpleAction.new("config-errors", None)
         config_errors.connect("activate", lambda *_: self.show_config_errors())
         self.add_action(config_errors)
@@ -215,6 +240,8 @@ class Window(Adw.ApplicationWindow):
         self.couldnt_button.connect("clicked", lambda *_: self.show_couldnt())
         header.pack_start(self.couldnt_button)
         menu = Gio.Menu()
+        menu.append("Discard changes", "win.discard")
+        menu.append("Restore earlier version…", "win.restore-version")
         menu.append("Move Settings file…", "win.move-settings")
         menu.append("Check threecol again", "win.check-again")
         self.errors_menu = Gio.Menu()  # "Hyprland config has errors", while it has
@@ -247,6 +274,7 @@ class Window(Adw.ApplicationWindow):
                   f' <a href="{AUTORELOAD_NOTE}">Autoreload off</a>',
             button_label="Copy command", use_markup=True)
         self.apply_banner.connect("button-clicked", lambda *_: self.copy("hyprctl reload", "Copied the command"))
+        self.outside_bar = self._outside_bar()
 
         self.toasts = Adw.ToastOverlay(child=self._body())
         view = Adw.ToolbarView(content=self.toasts)
@@ -259,6 +287,7 @@ class Window(Adw.ApplicationWindow):
         view.add_top_bar(self.save_banner)
         view.add_top_bar(self.new_errors_banner)
         view.add_top_bar(self.apply_banner)
+        view.add_top_bar(self.outside_bar)
         self.set_content(view)
         self.show_where()
         self.show_detected()
@@ -266,6 +295,8 @@ class Window(Adw.ApplicationWindow):
         self.show_inspector()
         self.check_require()
         self.show_save_result()
+        self.watch_file()
+        self.connect("close-request", lambda *_: self.on_close())
         if unreadable:
             self.toasts.add_toast(Adw.Toast(title=unreadable, timeout=0))
         if first_start:
@@ -403,6 +434,7 @@ class Window(Adw.ApplicationWindow):
         self.couldnt_button.set_label(f"Couldn't import ({len(self.couldnt)})")
         self.couldnt_button.set_visible(bool(self.couldnt))
         self.save_action.set_enabled(self.model.dirty or stale)
+        self.discard_action.set_enabled(self.model.dirty)
         for entry in self.cat.settings:
             row, value, dot = self.rows[_key(entry)]
             value.set_label(self.model.text(entry.name))
@@ -1029,6 +1061,7 @@ class Window(Adw.ApplicationWindow):
             self.toasts.add_toast(Adw.Toast(title=f"Couldn't save: {e.strerror}", timeout=0))
             return
         self.model.mark_saved()
+        self.offer_undo()
         self.saved(lua, toast)
         # The Settings file is written: now the line that loads it, if it's missing.
         self.check_require()
@@ -1039,7 +1072,8 @@ class Window(Adw.ApplicationWindow):
 
     def saved(self, lua, toast):
         """`lua` is in the Settings file: wait for Hyprland's reload and say what Save did."""
-        self.saved_text = lua
+        self.saved_text = self.known = lua
+        self.outside_bar.set_reveal_child(False)  # Save wrote over the outside version, now in history
         # The live binds are the old file's until Hyprland reloads it, which
         # may be late or, with misc.disable_autoreload, only on hyprctl reload:
         # the new file's binds count as the app's own from then on.
@@ -1093,7 +1127,7 @@ class Window(Adw.ApplicationWindow):
         if self.saving.errors:
             self.errors_menu.append(f"Hyprland config has errors ({len(self.saving.errors)})", "win.config-errors")
         if toast:
-            self.toasts.add_toast(Adw.Toast(title=toast, use_markup=False))
+            self.toasts.add_toast(self.save_toast(toast))
 
     def restore_previous(self):
         """The red banner's Restore previous save: the file before the last Save, written back and loaded."""
@@ -1106,6 +1140,7 @@ class Window(Adw.ApplicationWindow):
             self.toasts.add_toast(Adw.Toast(title=f"Couldn't restore: {e.strerror}", timeout=0))
             return
         self.end_move()
+        self.undo_offer = False
         self.model = Model(self.cat, settings_file.read(self.cat, text), settings_file.read_overrides(self.cat, text),
                            settings_file.read_binds(self.cat, text), settings_file.read_unbinds(text))
         self.saved(text, toast)
@@ -1206,6 +1241,164 @@ class Window(Adw.ApplicationWindow):
                                   tooltip_text="Ask Hyprland again which settings threecol has"))
         card.append(actions)
         return card
+
+    # ── history, Discard, outside edits and closing (#115) ───────────────
+
+    def offer_undo(self):
+        """Save replaced a file: the next toast that says how the Save went has Undo Save."""
+        self.undo_offer = self.saving.previous is not None
+        self.undo_save_action.set_enabled(self.undo_offer)
+
+    def save_toast(self, title):
+        """A toast for what Save did, with Undo Save once after a Save (one toast at a time shows)."""
+        toast = Adw.Toast(title=title, use_markup=False)
+        if self.undo_offer:
+            self.undo_offer = False
+            toast.set_button_label("Undo Save")
+            toast.set_action_name("win.undo-save")
+            toast.set_timeout(10)
+        return toast
+
+    def undo_save(self):
+        if self.saving.previous is not None:
+            self.take_unsaved(self.saving.previous, "The file before that Save is back as unsaved changes")
+
+    def take_unsaved(self, text, toast):
+        """An earlier Settings file as unsaved changes: the file on disk stays until Save."""
+        self.end_move()
+        self.model.take(*history.parsed(self.cat, text))
+        self.show_inspector()
+        self.refresh()
+        self.toasts.add_toast(Adw.Toast(title=toast, use_markup=False))
+
+    def discard(self):
+        self.end_move()
+        self.model.discard()
+        self.show_inspector()
+        self.refresh()
+        self.toasts.add_toast(Adw.Toast(title="Discarded your changes"))
+
+    def show_versions(self):
+        """Restore earlier version…: the last saves, newest first, each with what it changed."""
+        try:
+            now = self.path.read_text()
+        except (OSError, UnicodeDecodeError):
+            now = self.saved_text or ""
+        saves = self.saving.history.saves(self.cat, now)
+        group = Adw.PreferencesGroup(
+            description="The Settings file before each of your last saves. Restoring one brings it in as"
+                        " unsaved changes; Save writes it." if saves else "No earlier saves yet.")
+        dialog = Adw.Dialog(content_width=720, content_height=480)
+        for version, said in saves:
+            row = Adw.ActionRow(title=f"Before the Save of {_when(version.when)}", subtitle=said,
+                                use_markup=False)
+            button = Gtk.Button(label="Restore", valign=Gtk.Align.CENTER, action_name="win.restore-version-at",
+                                action_target=GLib.Variant.new_string(str(version.path)))
+            button.connect("clicked", lambda *_: dialog.close())
+            row.add_suffix(button)
+            group.add(row)
+        page = Adw.PreferencesPage()
+        page.add(group)
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Restore earlier version",
+                                                                    subtitle=str(self.path))))
+        dialog.set_child(view)
+        dialog.present(self)
+
+    def restore_version(self, path):
+        try:
+            text = path.read_text()
+        except (OSError, UnicodeDecodeError) as e:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't read it: {getattr(e, 'strerror', None) or e}"))
+            return
+        self.take_unsaved(text, f"The version from before the Save of {_when(path.name[:15])} is back as"
+                                " unsaved changes")
+
+    def _outside_bar(self):
+        """Reload / Keep mine, when the Settings file changed on disk with changes unsaved here."""
+        label = Gtk.Label(label="The Settings file changed outside the app, and you have unsaved changes.",
+                          wrap=True, hexpand=True, xalign=0)
+        reload = Gtk.Button(label="Reload", action_name="win.outside",
+                            action_target=GLib.Variant.new_string("reload"),
+                            tooltip_text="Take the file on disk and drop your unsaved changes")
+        keep = Gtk.Button(label="Keep mine", action_name="win.outside",
+                          action_target=GLib.Variant.new_string("keep"),
+                          tooltip_text="Keep your changes; Save keeps the outside version in history")
+        box = Gtk.Box(spacing=6, margin_start=12, margin_end=12, margin_top=6, margin_bottom=6)
+        box.append(label)
+        box.append(reload)
+        box.append(keep)
+        return Gtk.Revealer(child=box, reveal_child=False, css_classes=["outside-edit"])
+
+    def watch_file(self):
+        """Watch the Settings file for edits from outside the app."""
+        if self.monitor is not None:
+            self.monitor.cancel()
+        self.monitor = Gio.File.new_for_path(str(self.path)).monitor_file(Gio.FileMonitorFlags.NONE, None)
+        self.monitor.connect("changed", self.on_file_changed)
+
+    def on_file_changed(self, _monitor, _file, _other, event):
+        if event not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.CREATED):
+            return
+        try:
+            disk = self.path.read_text()
+        except (OSError, UnicodeDecodeError):
+            disk = None
+        what = saving.outside_edit(disk, self.known, self.model.dirty)
+        if what is None:
+            return
+        self.known = disk
+        if what == "reload":
+            self.take_saved(disk)
+            self.toasts.add_toast(Adw.Toast(title=f"{self.path.name} changed outside the app; loaded it"))
+        else:
+            self.outside_bar.set_reveal_child(True)
+
+    def answer_outside(self, choice):
+        """Reload takes the outside version; Keep mine keeps the unsaved changes, and Save keeps it in history."""
+        self.outside_bar.set_reveal_child(False)
+        if choice == "reload" and self.known is not None:
+            self.take_saved(self.known)
+            self.toasts.add_toast(Adw.Toast(title=f"Loaded {self.path.name} as changed outside the app"))
+
+    def take_saved(self, text):
+        """The Settings file on disk is the saved state now; Hyprland reloads it on its own."""
+        self.end_move()
+        self.saved_text = text
+        self.model = Model(self.cat, *history.parsed(self.cat, text))
+        self.pending_binds = (settings_file.read_unbound(text), settings_file.read_bound(text))
+        if self.events is None:
+            self.after_reload()
+        self.show_inspector()
+        self.refresh()
+
+    def on_close(self):
+        """Closing with unsaved changes asks Save / Discard / Cancel; True keeps the window."""
+        if not self.model.dirty:
+            return False
+        dialog = Adw.AlertDialog(heading="Save your changes?",
+                                 body="Closing without saving throws away your unsaved changes.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("discard", "Discard")
+        dialog.add_response("save", "Save")
+        dialog.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("save")
+        dialog.set_close_response("cancel")
+        dialog.connect("response", lambda _d, choice: self.answer(choice))
+        # Through answer(), like the consent dialog, so win.consent answers it too.
+        self.consent = (dialog, {"save": self.save_and_close, "discard": self.discard_and_close})
+        dialog.present(self)
+        return True
+
+    def save_and_close(self):
+        self.save()
+        if not self.model.dirty and self.consent is None:  # saved, and no dialog asks for the require
+            self.destroy()
+
+    def discard_and_close(self):
+        self.model.discard()
+        self.destroy()
 
     # ── hyprland.lua and the require ─────────────────────────────────────
 
@@ -1326,6 +1519,7 @@ class Window(Adw.ApplicationWindow):
                                             timeout=0))
             return
         self.path = new
+        self.watch_file()
         self.show_where()
         self.check_require()
         self.toasts.add_toast(Adw.Toast(title=f"Moved the Settings file to {new}"))
@@ -1350,6 +1544,14 @@ def main(argv=None):
     GLib.set_prgname("threecol-settings")
     GLib.set_application_name(TITLE)
     return App(config_locate.locate(args.config, os.environ), args.select).run([sys.argv[0]])
+
+
+def _when(stamp: str) -> str:
+    """A history name's YYYYmmdd-HHMMSS as "3 Dec 2026, 10:00:05"."""
+    try:
+        return time.strftime("%-d %b %Y, %H:%M:%S", time.strptime(stamp, "%Y%m%d-%H%M%S"))
+    except ValueError:
+        return stamp
 
 
 def _confirmed(entry: Path, how: str) -> str:
