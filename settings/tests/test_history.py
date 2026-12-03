@@ -78,6 +78,13 @@ def test_a_workspace_override_and_keys_are_named():
     assert changes(CAT, before, after) == "Left Row limit on workspace 2, Focus left keys"
 
 
+def test_a_monitor_override_is_named_by_the_monitor():
+    before = lua(overrides={("BOE 0x0BCA", None): {"left_rows": 1}})
+    after = lua(overrides={("BOE 0x0BCA", None): {"left_rows": 2}})
+
+    assert changes(CAT, before, after) == "Left Row limit on monitor BOE 0x0BCA"
+
+
 def test_more_than_three_changes_are_counted():
     before = lua()
     after = lua({"left_width": 0.3, "right_width": 0.3, "step": 0.07, "fill_first": "right"})
