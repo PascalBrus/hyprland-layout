@@ -471,8 +471,8 @@ class Window(Adw.ApplicationWindow):
             self.reset_button.set_visible(self.selected.name in self.model.changed_globals())
             if self.selected.per_workspace and hasattr(self, "workspace_widgets"):
                 for r in workspace_rows(self.model, self.selected, self.layouts):
-                    if r.workspace in self.workspace_widgets:
-                        text, dot = self.workspace_widgets[r.workspace]
+                    if r.scope in self.workspace_widgets:
+                        text, dot = self.workspace_widgets[r.scope]
                         text.set_label(r.text)
                         dot.set_visible(r.dirty)
 
@@ -535,9 +535,9 @@ class Window(Adw.ApplicationWindow):
         # A workspace's own warnings go on its row. A global-only setting has
         # no rows, so it shows them under its control.
         self._fill_warnings(self.global_warnings, setting, [
-            w for w in found if setting.name in w.settings and (w.workspace is None or not setting.per_workspace)])
-        for ws, (row, box) in self.workspace_warnings.items():
-            mine = [w for w in found if w.workspace == ws and setting.name in w.settings]
+            w for w in found if setting.name in w.settings and (w.scope is None or not setting.per_workspace)])
+        for scope, (row, box) in self.workspace_warnings.items():
+            mine = [w for w in found if w.scope == scope and setting.name in w.settings]
             self._fill_warnings(box, setting, mine)
             row.set_visible(bool(mine))
 
@@ -593,7 +593,7 @@ class Window(Adw.ApplicationWindow):
             self.stop_recording()  # its button is about to go
         self.workspace_widgets = {}
         self.global_warnings = None
-        self.workspace_warnings = {}  # workspace -> (its warning row, the box in it)
+        self.workspace_warnings = {}  # Scope -> (its warning row, the box in it)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=18, margin_end=18,
                       margin_top=18, margin_bottom=18)
         box.append(gif_view(entry.gif, entry.label))
@@ -918,40 +918,40 @@ class Window(Adw.ApplicationWindow):
     def _workspace_group(self, setting):
         """The Per workspace list: a row per workspace, then Add a workspace."""
         group = Adw.PreferencesGroup(title="Per workspace")
-        self.workspace_widgets = {}  # workspace -> (value label, dirty dot), kept current by refresh()
+        self.workspace_widgets = {}  # Scope -> (value label, dirty dot), kept current by refresh()
         saved = settings_file.read_overrides(self.cat, self.saved_text or "")
         for r in workspace_rows(self.model, setting, self.layouts):
-            title = f"Workspace {r.workspace}" if r.workspace.isdigit() else r.workspace
+            title = resolve.workspace_title(r.scope[1])
             note = r.note or ""
-            if setting.name in self.detected.missing and setting.name in saved.get(r.workspace, {}):
-                note = _not_applied(saved[r.workspace][setting.name])
+            if setting.name in self.detected.missing and setting.name in saved.get(r.scope, {}):
+                note = _not_applied(saved[r.scope][setting.name])
             row = Adw.ActionRow(title=title, subtitle=note, use_markup=False)
             text = Gtk.Label(label=r.text, css_classes=["dim-label"])
             dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], visible=r.dirty, tooltip_text="Unsaved change")
-            self.workspace_widgets[r.workspace] = (text, dot)
+            self.workspace_widgets[r.scope] = (text, dot)
             if r.overridden:
                 # ↺ goes back to global; the control edits the workspace's own value.
                 back = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER,
                                   tooltip_text="Back to global", css_classes=["flat"])
                 back.update_property([Gtk.AccessibleProperty.LABEL], ["Back to global"])
-                back.connect("clicked", lambda *_, ws=r.workspace: self.clear_override(ws, setting.name))
+                back.connect("clicked", lambda *_, scope=r.scope: self.clear_override(scope, setting.name))
                 row.add_suffix(back)
-                for widget in self._control(setting, self.model.override(r.workspace, setting.name),
-                                            lambda v, ws=r.workspace: self.change_override(ws, setting.name, v)):
+                for widget in self._control(setting, self.model.override(r.scope, setting.name),
+                                            lambda v, scope=r.scope: self.change_override(scope, setting.name, v)):
                     row.add_suffix(widget)
             else:
                 # Following global: no control, so it can't go stale when the global value moves.
                 row.add_suffix(text)
                 own = Gtk.Button(label="Set its own", valign=Gtk.Align.CENTER, css_classes=["flat"],
                                  tooltip_text="Give this workspace its own value, starting from the global one")
-                own.connect("clicked", lambda *_, ws=r.workspace: self.own_value(ws, setting.name))
+                own.connect("clicked", lambda *_, scope=r.scope: self.own_value(scope, setting.name))
                 row.add_suffix(own)
             row.add_suffix(dot)
             group.add(row)
             warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
             warning_row = Gtk.ListBoxRow(child=warnings, activatable=False, selectable=False, visible=False)
             group.add(warning_row)
-            self.workspace_warnings[r.workspace] = (warning_row, warnings)
+            self.workspace_warnings[r.scope] = (warning_row, warnings)
         # The text is kept exactly as typed: it is the rule's workspace string.
         add = Adw.EntryRow(title="Add a workspace")
         add.set_tooltip_text("A workspace as a rule names it: 3, name:web, special:scratch")
@@ -1016,23 +1016,23 @@ class Window(Adw.ApplicationWindow):
         self.model.set(name, value)
         self.refresh()
 
-    def change_override(self, workspace, name, value):
-        self.model.set_override(workspace, name, value)
+    def change_override(self, scope, name, value):
+        self.model.set_override(scope, name, value)
         self.refresh()
 
-    def own_value(self, workspace, name):
-        self.model.set_override(workspace, name, self.model.value(name))
+    def own_value(self, scope, name):
+        self.model.set_override(scope, name, self.model.value(name))
         self.show_inspector()
         self.refresh()
 
-    def clear_override(self, workspace, name):
-        self.model.clear_override(workspace, name)
+    def clear_override(self, scope, name):
+        self.model.clear_override(scope, name)
         self.show_inspector()
         self.refresh()
 
     def add_workspace(self, workspace):
         try:
-            self.model.add_workspace(workspace)
+            self.model.add_scope((None, workspace))
         except ValueError as e:
             self.toasts.add_toast(Adw.Toast(title=str(e).capitalize()))
             return

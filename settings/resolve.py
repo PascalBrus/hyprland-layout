@@ -1,13 +1,13 @@
 """A port of the plugin's resolveSettings (src/core/Settings.cpp): the values
 one workspace uses, and the rules between settings it had to apply.
 
-    r = resolve(values, opts, "3")  # the global values, workspace 3's layout_opts
+    r = resolve(values, opts, (None, "3"))  # the global values, workspace 3's layout_opts
     r.values["left_width"]          # what threecol uses on that workspace
     for w in r.warnings:
-        w.rule, w.workspace, w.settings, w.fix
+        w.rule, w.scope, w.settings, w.fix
 
     for w in warnings(values, overrides):  # every warning, each in its place
-        w.workspace                          # None: shown on the global control
+        w.scope                              # None: shown on the global control
         fix_label(w)                         # "Use 0.25 each"
         apply_fix(model, w)                  # sets it; the warning is gone
 
@@ -20,9 +20,9 @@ The rules run in the plugin's order, after layout_opts are merged:
    proportion);
 5. a Bounded Row limit is at most 1 / min_row_height (else capped).
 
-A warning belongs to a workspace (`workspace` is its name) exactly when the
-plugin names the workspace in it: its own layout_opts caused it. Otherwise
-it is global (`workspace` is None). The values come in valid, as the Model
+A warning belongs to a scope (`scope` is its key, model.Scope) exactly when
+the plugin names the workspace in it: its own layout_opts caused it.
+Otherwise it is global (`scope` is None). The values come in valid, as the Model
 keeps them, so the plugin's checks of single values aren't ported.
 tests/resolve_cases.json is run against both, so they can't drift.
 """
@@ -30,7 +30,7 @@ tests/resolve_cases.json is run against both, so they can't drift.
 import math
 from dataclasses import dataclass, field
 
-from model import PLACES, text_of
+from model import PLACES, Scope, text_of
 
 CENTRE_NEEDS_SIDES = "centre_needs_sides"
 CENTRE_EQUAL_WIDTHS = "centre_equal_widths"
@@ -46,7 +46,7 @@ INT_MAX = 2**31 - 1
 @dataclass(frozen=True)
 class RuleWarning:
     rule: str
-    workspace: str | None  # whose layout_opts caused it; None: the globals
+    scope: Scope | None  # whose layout_opts caused it; None: the globals
     settings: tuple[str, ...]  # every setting involved
     fix: tuple[tuple[str, object], ...]  # setting -> what threecol uses instead
     found: tuple[tuple[str, object], ...] = ()  # setting -> its value when the rule ran
@@ -58,14 +58,14 @@ class Resolved:
     warnings: list[RuleWarning] = field(default_factory=list)
 
 
-def resolve(values: dict, opts: dict, workspace: str | None = None) -> Resolved:
+def resolve(values: dict, opts: dict, scope: Scope | None = None) -> Resolved:
     v = {**values, **opts}
     own = set(opts)
     r = Resolved(v)
 
     def warn(rule, caused_by_opts, settings, fix):
         found = tuple((name, v[name]) for name in settings)
-        r.warnings.append(RuleWarning(rule, workspace if caused_by_opts else None, settings, fix, found))
+        r.warnings.append(RuleWarning(rule, scope if caused_by_opts else None, settings, fix, found))
 
     for rule in (_centre_needs_sides, _centre_equal_widths, _widths_fit, _row_limits_fit):
         rule(v, own, warn)
@@ -73,15 +73,16 @@ def resolve(values: dict, opts: dict, workspace: str | None = None) -> Resolved:
 
 
 def warnings(values: dict, overrides: dict) -> list[RuleWarning]:
-    """The globals resolved alone, then each workspace with layout_opts.
+    """The globals resolved alone, then each Workspace override's scope with
+    layout_opts (overrides: Scope -> layout_opts, as Model.overrides()).
 
     Like the plugin's report, a global warning shows once, however many
-    workspaces repeat it.
+    workspaces repeat it. Monitor scopes aren't checked yet.
     """
     out = list(resolve(values, {}).warnings)
-    for ws, opts in overrides.items():
-        if opts:
-            out += [w for w in resolve(values, opts, ws).warnings if w.workspace or w not in out]
+    for scope, opts in overrides.items():
+        if opts and scope[0] is None:
+            out += [w for w in resolve(values, opts, scope).warnings if w.scope or w not in out]
     return out
 
 
@@ -107,9 +108,9 @@ def describe(warning: RuleWarning, labels: dict) -> str:
         text = f"{sides} leave{'' if ' and ' in sides else 's'} Master less than {named('min_master_width')}."
     else:
         text = f"{named(first)} doesn't fit {named('min_row_height')}."
-    if warning.workspace is None:
+    if warning.scope is None:
         return text
-    return f"{workspace_title(warning.workspace)}: {text}"
+    return f"{workspace_title(warning.scope[1])}: {text}"
 
 
 def workspace_title(workspace: str) -> str:
@@ -118,12 +119,12 @@ def workspace_title(workspace: str) -> str:
 
 
 def apply_fix(model, warning: RuleWarning) -> None:
-    """Sets what threecol would use anyway: on the globals, or as the workspace's overrides."""
+    """Sets what threecol would use anyway: on the globals, or as the scope's overrides."""
     for name, value in _settable(warning):
-        if warning.workspace is None:
+        if warning.scope is None:
             model.set(name, value)
         else:
-            model.set_override(warning.workspace, name, value)
+            model.set_override(warning.scope, name, value)
 
 
 def fix_label(warning: RuleWarning) -> str:
