@@ -3,7 +3,7 @@
     python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows]
 
 The thin GTK layer over catalogue, model, controls, per_workspace, search,
-settings_file, resolve, lua_import, clashes, config_locate, errors and saving. It isn't unit-tested; it is
+settings_file, resolve, lua_import, clashes, config_locate, errors, saving and detect. It isn't unit-tested; it is
 checked by running it.
 """
 
@@ -28,6 +28,7 @@ import resolve  # noqa: E402
 import saving  # noqa: E402
 import settings_file  # noqa: E402
 import config_locate  # noqa: E402
+import detect  # noqa: E402
 from controls import control  # noqa: E402
 from gif_view import gif_view  # noqa: E402
 from keys import CANCEL, DESCRIPTION, FIXED, SWITCHES, ComboError, clicked, recorded  # noqa: E402
@@ -39,6 +40,9 @@ APP_ID = "io.github.PascalBrus.ThreecolSettings"
 TITLE = "threecol settings"
 DOT = "●"
 AUTORELOAD_NOTE = "https://github.com/PascalBrus/hyprland-layout/blob/master/settings/README.md#autoreload-off"
+LOAD_STEP = "https://github.com/PascalBrus/hyprland-layout#install-with-hyprpm"
+UPDATE = "hyprpm update"
+NEEDS_NEWER = "Needs a newer threecol"
 
 CSS = """
 .dirty-dot { color: @accent_color; font-size: 0.7em; }
@@ -144,6 +148,7 @@ class Window(Adw.ApplicationWindow):
         # What a saved Settings file unbinds and binds, until Hyprland has loaded it.
         self.pending_binds = None
         self.saving = saving.Saving(hypr)
+        self.detected = detect.detect(self.cat, hypr)  # which settings the running threecol build has
         self.timer = None  # the GLib source of the wait for a Save's reload
         self.events = self._watch_reloads()
         self.read_live_binds()
@@ -183,6 +188,9 @@ class Window(Adw.ApplicationWindow):
         config_errors = Gio.SimpleAction.new("config-errors", None)
         config_errors.connect("activate", lambda *_: self.show_config_errors())
         self.add_action(config_errors)
+        check_again = Gio.SimpleAction.new("check-again", None)
+        check_again.connect("activate", lambda *_: self.check_again())
+        self.add_action(check_again)
 
         self.title = Adw.WindowTitle(title=TITLE)
         header = Adw.HeaderBar(title_widget=self.title)
@@ -192,6 +200,9 @@ class Window(Adw.ApplicationWindow):
         # Beside Save, which a warning never disables.
         self.warning_count = Gtk.Label(css_classes=["warning"], visible=False)
         header.pack_end(self.warning_count)
+        self.missing_count = Gtk.Label(css_classes=["dim-label"], visible=False,
+                                       tooltip_text=f"Your threecol build lacks them: {UPDATE}, then Check again")
+        header.pack_end(self.missing_count)
         preview = Gtk.Button(label="Settings file", tooltip_text="What Save would write")
         preview.connect("clicked", lambda *_: self.show_file())
         header.pack_start(preview)
@@ -205,10 +216,20 @@ class Window(Adw.ApplicationWindow):
         header.pack_start(self.couldnt_button)
         menu = Gio.Menu()
         menu.append("Move Settings file…", "win.move-settings")
+        menu.append("Check threecol again", "win.check-again")
         self.errors_menu = Gio.Menu()  # "Hyprland config has errors", while it has
         menu.append_section(None, self.errors_menu)
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
 
+        # What detection found (#101): Hyprland down, or threecol not loaded.
+        self.down_banner = Adw.Banner(title="Hyprland isn't running: changes are saved and take effect the next"
+                                            " time it starts", button_label="Check again", use_markup=False)
+        self.down_banner.connect("button-clicked", lambda *_: self.check_again())
+        self.plugin_banner = Adw.Banner(
+            title="threecol isn't loaded: changes are saved but take effect once it is."
+                  f' Load it at start-up with <tt>hyprpm reload</tt>: <a href="{LOAD_STEP}">Install with hyprpm</a>',
+            button_label="Check again", use_markup=True)
+        self.plugin_banner.connect("button-clicked", lambda *_: self.check_again())
         # The paths in use, always shown.
         self.where_label = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE, selectable=True,
                                      css_classes=["dim-label", "caption"], margin_start=12, margin_end=12,
@@ -231,6 +252,8 @@ class Window(Adw.ApplicationWindow):
         view = Adw.ToolbarView(content=self.toasts)
         view.add_top_bar(header)
         view.add_top_bar(self.where_label)
+        view.add_top_bar(self.down_banner)
+        view.add_top_bar(self.plugin_banner)
         view.add_top_bar(self.require_banner)
         view.add_top_bar(self.after_banner)
         view.add_top_bar(self.save_banner)
@@ -238,6 +261,7 @@ class Window(Adw.ApplicationWindow):
         view.add_top_bar(self.apply_banner)
         self.set_content(view)
         self.show_where()
+        self.show_detected()
         self.refresh()
         self.show_inspector()
         self.check_require()
@@ -366,18 +390,26 @@ class Window(Adw.ApplicationWindow):
         changed = self.model.changed()
         # With nothing unsaved, Save may still write another file: a bind in the
         # user's files came or went, so a key is now kept or left to theirs.
-        stale = not self.model.dirty and self.saved_text is not None and (
-            settings_file.binds_part(self.settings_lua()) != settings_file.binds_part(self.saved_text))
+        lua = None if self.model.dirty or self.saved_text is None else self.settings_lua()
+        stale = lua is not None and settings_file.binds_part(lua) != settings_file.binds_part(self.saved_text)
+        # The running build gained or lost a setting the file writes commented out.
+        build = lua is not None and (settings_file.needs_newer(self.cat, lua)
+                                     != settings_file.needs_newer(self.cat, self.saved_text))
+        stale = stale or build
         self.title.set_subtitle("Unsaved changes" if self.model.dirty
-                                else "Saved; your binds changed, Save updates the file" if stale
+                                else "Saved; your binds changed, Save updates the file" if stale and not build
+                                else "Saved; your threecol build changed, Save updates the file" if stale
                                 else "Saved, not applied yet" if self.saving.unapplied else "Saved")
         self.couldnt_button.set_label(f"Couldn't import ({len(self.couldnt)})")
         self.couldnt_button.set_visible(bool(self.couldnt))
         self.save_action.set_enabled(self.model.dirty or stale)
         for entry in self.cat.settings:
-            _row, value, dot = self.rows[_key(entry)]
+            row, value, dot = self.rows[_key(entry)]
             value.set_label(self.model.text(entry.name))
             dot.set_visible(entry.name in changed)
+            lacks = entry.name in self.detected.missing  # greyed out in place, still searchable
+            row.set_subtitle(NEEDS_NEWER if lacks else "")
+            (row.add_css_class if lacks else row.remove_css_class)("dim-label")
         targets = self.model.changed_targets()
         for entry in self.cat.dispatchers:
             _row, value, dot = self.rows[_key(entry)]
@@ -528,15 +560,20 @@ class Window(Adw.ApplicationWindow):
             scope = "per workspace" if entry.per_workspace else "global only"
             line = f"{entry.name} · default {text_of(entry.default)} · {scope}"
             box.append(Gtk.Label(label=line, xalign=0, selectable=True, css_classes=["dim-label", "monospace"]))
+            lacks = entry.name in self.detected.missing
+            if lacks:
+                box.append(self._needs_newer(entry))
             if entry.name in self.also_set:
                 box.append(Gtk.Label(label=f"Also set in {self.also_set[entry.name]}, overridden by Save", xalign=0,
                                      wrap=True, selectable=True, css_classes=["dim-label"]))
             box.append(self._setting_group(entry))
+            box.get_last_child().set_sensitive(not lacks)
             self.global_warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                                            css_classes=["card"], visible=False)
             box.append(self.global_warnings)
             if entry.per_workspace:
                 box.append(self._workspace_group(entry))
+                box.get_last_child().set_sensitive(not lacks)
             else:
                 box.append(Gtk.Label(label=scope_note(entry), xalign=0, wrap=True, css_classes=["dim-label"]))
             if dispatchers := catalogue.switched(self.cat, entry.name):
@@ -573,9 +610,12 @@ class Window(Adw.ApplicationWindow):
         """A dispatcher's binds.* / wrap.* switches, each with a link to its own inspector."""
         group = Adw.PreferencesGroup(title="Switches")
         for setting in switches:
-            row = Adw.ActionRow(title=setting.label, subtitle=setting.name, use_markup=False)
+            lacks = setting.name in self.detected.missing
+            row = Adw.ActionRow(title=setting.label, subtitle=f"{setting.name} · {NEEDS_NEWER}" if lacks
+                                else setting.name, use_markup=False)
             for widget in self._control(setting, self.model.value(setting.name),
                                         lambda v, name=setting.name: self.change(name, v)):
+                widget.set_sensitive(not lacks)
                 row.add_suffix(widget)
             row.add_suffix(self._link(setting.label, setting.name))
             group.add(row)
@@ -838,9 +878,13 @@ class Window(Adw.ApplicationWindow):
         """The Per workspace list: a row per workspace, then Add a workspace."""
         group = Adw.PreferencesGroup(title="Per workspace")
         self.workspace_widgets = {}  # workspace -> (value label, dirty dot), kept current by refresh()
+        saved = settings_file.read_overrides(self.cat, self.saved_text or "")
         for r in workspace_rows(self.model, setting, self.layouts):
             title = f"Workspace {r.workspace}" if r.workspace.isdigit() else r.workspace
-            row = Adw.ActionRow(title=title, subtitle=r.note or "", use_markup=False)
+            note = r.note or ""
+            if setting.name in self.detected.missing and setting.name in saved.get(r.workspace, {}):
+                note = _not_applied(saved[r.workspace][setting.name])
+            row = Adw.ActionRow(title=title, subtitle=note, use_markup=False)
             text = Gtk.Label(label=r.text, css_classes=["dim-label"])
             dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], visible=r.dirty, tooltip_text="Unsaved change")
             self.workspace_widgets[r.workspace] = (text, dot)
@@ -965,9 +1009,10 @@ class Window(Adw.ApplicationWindow):
 
     def settings_lua(self):
         at = self.settled()
+        missing = self.detected.commented(settings_file.needs_newer(self.cat, self.saved_text or ""))
         return settings_file.write(self.cat, self.model.values(), self.model.overrides(), self.model.binds(),
                                    always=set(self.also_set), keep_bound=at.keep_bound, keep_keys=at.keep_keys,
-                                   unbind=self.model.unbind(), theirs=at.theirs)
+                                   unbind=self.model.unbind(), theirs=at.theirs, missing=missing)
 
     def save(self):
         self.end_move()
@@ -1019,6 +1064,7 @@ class Window(Adw.ApplicationWindow):
         toast = self.saving.reloaded()
         if self.saving.waiting is None:
             self.stop_waiting()
+        self.redetect()
         self.after_reload()
         self.refresh()
         self.show_save_result(toast)
@@ -1108,6 +1154,53 @@ class Window(Adw.ApplicationWindow):
         if hypr.reloaded(line.decode(errors="replace")):
             self.on_reloaded()
         events.read_line_async(GLib.PRIORITY_DEFAULT, None, self._on_event)
+
+    # ── which threecol build runs (#101) ─────────────────────────────────
+
+    def redetect(self):
+        """Ask Hyprland again which settings the build has: on each reload and from Check again, never polled."""
+        found = detect.detect(self.cat, hypr)
+        changed, self.detected = found != self.detected, found
+        self.show_detected()
+        if changed:
+            self.show_inspector()
+            self.refresh()
+
+    def check_again(self):
+        self.redetect()
+        n = len(self.detected.missing)
+        self.toasts.add_toast(Adw.Toast(
+            title="Hyprland isn't running" if not self.detected.running
+            else "threecol isn't loaded" if not self.detected.loaded
+            else f"{n} setting{'' if n == 1 else 's'} still need{'s' if n == 1 else ''} a newer threecol" if n
+            else "Your threecol build has every setting"))
+
+    def show_detected(self):
+        """The banners and the count by Save from what detection found."""
+        self.down_banner.set_revealed(not self.detected.running)
+        self.plugin_banner.set_revealed(self.detected.running and not self.detected.loaded)
+        n = len(self.detected.missing)
+        self.missing_count.set_label(f"{n} setting{'' if n == 1 else 's'} need{'s' if n == 1 else ''}"
+                                     " a newer threecol")
+        self.missing_count.set_visible(bool(n))
+
+    def _needs_newer(self, setting):
+        """The inspector's note for a setting the build lacks: the update command and Check again."""
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["card", "rule-warning"])
+        card.append(Gtk.Label(label="Your threecol build doesn't have this setting yet", xalign=0, wrap=True,
+                              css_classes=["heading"]))
+        saved = settings_file.read(self.cat, self.saved_text or "")
+        if setting.name in saved:
+            card.append(Gtk.Label(label=_not_applied(saved[setting.name]), xalign=0, wrap=True))
+        actions = Gtk.Box(spacing=6)
+        actions.append(Gtk.Label(label=UPDATE, selectable=True, css_classes=["monospace"], hexpand=True, xalign=0))
+        copy = Gtk.Button(label="Copy command", tooltip_text=f"Update threecol: {UPDATE}")
+        copy.connect("clicked", lambda *_: self.copy(UPDATE, "Copied the command"))
+        actions.append(copy)
+        actions.append(Gtk.Button(label="Check again", action_name="win.check-again",
+                                  tooltip_text="Ask Hyprland again which settings threecol has"))
+        card.append(actions)
+        return card
 
     # ── hyprland.lua and the require ─────────────────────────────────────
 
@@ -1231,6 +1324,10 @@ class Window(Adw.ApplicationWindow):
         self.show_where()
         self.check_require()
         self.toasts.add_toast(Adw.Toast(title=f"Moved the Settings file to {new}"))
+
+
+def _not_applied(value) -> str:
+    return f"Saved as {text_of(value)}, not applied until you update"
 
 
 def _key(entry):
