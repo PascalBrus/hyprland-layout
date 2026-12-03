@@ -146,7 +146,11 @@ def _write_config(cat: Catalogue, values: dict, overrides: dict | None, always, 
             flat.append(line)
     body = list(flat)
     for table, lines in nested.items():
-        body += [f"{table} = {{", *(_INDENT + line for line in lines), "},"]
+        # A table the build lacks every setting of is commented out whole:
+        # builds before #81 have a bool plugin:threecol:wrap, which an empty
+        # wrap = { } would set (a config error, checked live with live116.py).
+        out = NEEDS_NEWER if all(line.startswith(NEEDS_NEWER) for line in lines) else ""
+        body += [f"{out}{table} = {{", *(_INDENT + line for line in lines), f"{out}}},"]
     inner = _INDENT * 4
     return "\n".join([
         HEADER,

@@ -567,13 +567,12 @@ class Window(Adw.ApplicationWindow):
                 box.append(Gtk.Label(label=f"Also set in {self.also_set[entry.name]}, overridden by Save", xalign=0,
                                      wrap=True, selectable=True, css_classes=["dim-label"]))
             box.append(self._setting_group(entry))
-            box.get_last_child().set_sensitive(not lacks)
             self.global_warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                                            css_classes=["card"], visible=False)
             box.append(self.global_warnings)
             if entry.per_workspace:
                 box.append(self._workspace_group(entry))
-                box.get_last_child().set_sensitive(not lacks)
+                box.get_last_child().set_sensitive(not lacks)  # its rows' buttons and Add a workspace too
             else:
                 box.append(Gtk.Label(label=scope_note(entry), xalign=0, wrap=True, css_classes=["dim-label"]))
             if dispatchers := catalogue.switched(self.cat, entry.name):
@@ -615,7 +614,6 @@ class Window(Adw.ApplicationWindow):
                                 else setting.name, use_markup=False)
             for widget in self._control(setting, self.model.value(setting.name),
                                         lambda v, name=setting.name: self.change(name, v)):
-                widget.set_sensitive(not lacks)
                 row.add_suffix(widget)
             row.add_suffix(self._link(setting.label, setting.name))
             group.add(row)
@@ -923,6 +921,13 @@ class Window(Adw.ApplicationWindow):
         return group
 
     def _control(self, setting, value, on_change):
+        widgets = self._widgets(setting, value, on_change)
+        if setting.name in self.detected.missing:  # greyed out: the running build lacks it
+            for widget in widgets:
+                widget.set_sensitive(False)
+        return widgets
+
+    def _widgets(self, setting, value, on_change):
         c = control(setting)
         if c.widget == "switch":
             switch = Gtk.Switch(active=value, valign=Gtk.Align.CENTER)

@@ -4,15 +4,19 @@
 
 Set up as live98.py: nest/hyprland.lua requires nest/threecol-settings.lua,
 so a Save reloads by itself. The older build is threecol at 163eee8 (before
-#81), which lacks the five wrap.* settings and binds.focus / binds.swap.
-Build it once outside the repo:
+#81), which lacks the five wrap.* settings and binds.focus / binds.swap and
+has a bool plugin:threecol:wrap instead. Build it once outside the repo:
 
     git archive 163eee8 | tar -x -C <dir> && cmake -S <dir> -B <dir>/build && cmake --build <dir>/build --target threecol
 
-The checks swap builds with `hyprctl plugin unload` / `plugin load`, which
-reload no config by themselves, and put the harness's own build back. The
-app is driven over AT-SPI and its win.* actions on D-Bus: no key is pressed
-and the mouse never moves.
+`hyprctl plugin load` and `plugin unload` each reload the config (a
+configreloaded on socket2, checked on 0.57.2), so the app redetects on
+them. To see that detection isn't polled, and that it reruns after a Save's
+reload, check_again_and_after_save starts the app with a hyprctl in front
+of the real one on its PATH that hides threecol from `plugin list` while
+nest/s116/hide exists: that changes what the app would detect with no
+reload. The app is driven over AT-SPI and its win.* actions on D-Bus: no
+key is pressed and the mouse never moves.
 """
 import json, os, sys, time
 
@@ -29,12 +33,16 @@ expect = c.expect
 MINE = []
 SO = l13.SO
 OLD_SO = os.environ.get("LIVE116_OLD_SO", "")
+DIR = os.path.join(n.NEST, "s116")
+HIDE = os.path.join(DIR, "hide")
+BIN = os.path.join(DIR, "bin")
 # What the 163eee8 build lacks, as the Catalogue names it.
 OLD_LACKS = {"wrap.focus", "wrap.swap", "wrap.move", "wrap.swap_next", "wrap.cycle_next", "binds.focus", "binds.swap"}
 COUNT = f"{len(OLD_LACKS)} settings need a newer threecol"
 NEEDS = "-- threecol-settings: needs newer threecol: "
 NOT_LOADED = "threecol isn't loaded: changes are saved but take effect once it is."
 DOWN = "Hyprland isn't running: changes are saved and take effect the next time it starts"
+CHANGED = "Saved; your threecol build changed, Save updates the file"
 
 
 def check(fn):
@@ -42,8 +50,8 @@ def check(fn):
     return c.check()(fn)
 
 
-def shown(app=None):
-    return l13.shown_labels(app or app105.root())
+def shown():
+    return l13.shown_labels(app105.root())
 
 
 def starting(text):
@@ -59,7 +67,7 @@ def loaded():
 
 
 def swap_build(so):
-    """Unload whatever threecol is loaded and load `so`; no config reload comes with it."""
+    """Unload whatever threecol is loaded and load `so` (None: none). Each reloads the config."""
     for path in (SO, OLD_SO):
         if path:
             n.hc("plugin", "unload", path)
@@ -67,7 +75,7 @@ def swap_build(so):
     if so:
         n.hc("plugin", "load", so)
         l13.wait_for(lambda: "threecol" in loaded())
-        time.sleep(1.0)
+    time.sleep(1.0)
 
 
 def old_build():
@@ -90,7 +98,17 @@ def missing_count():
 def switch_sensitive():
     [switch] = find(app105.root(), role(Atspi.Role.SWITCH)) or [None]
     expect(switch is not None, "no switch in the inspector")
-    return sensitive(switch)
+    return switch is not None and sensitive(switch)
+
+
+def hiding_hyprctl():
+    """A hyprctl that answers `-j plugin list` with [] while HIDE exists, and is the real one otherwise."""
+    os.makedirs(BIN, exist_ok=True)
+    path = os.path.join(BIN, "hyprctl")
+    with open(path, "w") as f:
+        f.write(f'#!/bin/sh\nif [ -e "{HIDE}" ] && [ "$*" = "-j plugin list" ]; then echo "[]"; exit 0; fi\n'
+                'exec /usr/bin/hyprctl "$@"\n')
+    os.chmod(path, 0o755)
 
 
 # ---- checks ----
@@ -99,12 +117,12 @@ def switch_sensitive():
 def older_build_greys_out():
     """With the older build, the settings it lacks are greyed out with "Needs a newer threecol" and counted by
     Save; the inspector says so, gives hyprpm update and the saved value, and its switch is off limits. A Save
-    keeps them commented out, so Hyprland lists no unknown key."""
+    keeps them commented out, the wrap table too, so Hyprland lists no config error."""
     try:
         l98.required()
         old_build()
         wrap_focus_off_saved()
-        expect(errors() == [], f"config errors with the commented-out line: {errors()}")
+        expect(errors() == [], f"config errors with the commented-out lines: {errors()}")
         app = l98.launch("wrap.focus")
         expect(missing_count(), f"no count by Save: {shown()[:12]}")
         expect(shown().count("Needs a newer threecol") >= 5, f"the Looping rows aren't marked: {shown()}")
@@ -118,7 +136,8 @@ def older_build_greys_out():
         l98.save(app)
         expect(l13.wait_for(lambda: "float: 0.310000" in l98.left_width()), "the Save isn't applied")
         text = open(l98.FILE).read()
-        expect(f"{NEEDS}focus = false," in text and "left_width = 0.31," in text, f"the Settings file:\n{text}")
+        expect(f"{NEEDS}focus = false," in text and f"{NEEDS}wrap = {{" in text and "left_width = 0.31," in text,
+               f"the Settings file:\n{text}")
         expect(errors() == [], f"config errors after the Save: {errors()}")
         expect(missing_count(), "the count went after the Save's reload with the same build")
     finally:
@@ -127,58 +146,73 @@ def older_build_greys_out():
 
 
 @check
-def check_again_and_detection_after_reload():
-    """Detection isn't polled: a newer build loaded under the running app changes nothing until Check again,
-    or until a Save's reload. Then nothing is greyed out, Save turns on, and the value is written as a
-    setting and applied."""
+def newer_build_brings_the_value_back():
+    """Loading a newer build under the running app (its reload reruns detection) ungreys the settings; Save
+    turns on, writes the commented-out value as a setting again, and Hyprland applies it."""
     try:
         l98.required()
         old_build()
         wrap_focus_off_saved()
-        app = l98.launch("wrap.focus")
+        l98.launch("wrap.focus")
         expect(missing_count(), f"no count by Save: {shown()[:12]}")
         swap_build(SO)
-        time.sleep(2.0)
-        expect(missing_count(), "the count went with no Check again: polled?")
-        l13.action("check-again")
-        expect(l13.wait_for(lambda: not missing_count(), 3.0), "the count stays after Check again")
+        expect(l13.wait_for(lambda: not missing_count(), 4.0), "the count stays with the newer build")
         expect(switch_sensitive(), "wrap.focus's switch is still off limits")
-        expect("Saved; your threecol build changed, Save updates the file" in shown(), f"subtitle: {shown()[:8]}")
+        expect(CHANGED in shown(), f"subtitle: {shown()[:8]}")
         expect(sensitive(button(app105.root(), "Save")), "Save is off with the file to update")
         l98.save(app105.root())
         expect(l13.wait_for(lambda: '"bool": false' in n.hc("getoption", "-j", "plugin:threecol:wrap:focus")),
                f"wrap.focus isn't applied: {l13.option('wrap:focus')!r}")
         text = open(l98.FILE).read()
         expect(NEEDS not in text and "focus = false," in text, f"the Settings file:\n{text}")
-        l98.quit_app()
-
-        # Now the reverse, through a Save's reload alone: the newer build's file, the older build loaded.
-        l98.required()
-        app = l98.launch("left_width")
-        expect(not missing_count(), "a count with the newer build")
-        old_build()
-        l98.set_left_width(app, 0.33)
-        l98.save(app)
-        expect(l13.wait_for(missing_count, 6.0), f"no count after the Save's reload: {shown()[:12]}")
+        expect(errors() == [], f"config errors after the Save: {errors()}")
     finally:
         l98.quit_app()
         swap_build(SO)
 
 
 @check
+def check_again_and_after_save():
+    """Detection isn't polled: what hyprctl says changes, with no reload, and the app shows the same until
+    Check again. A Save's reload reruns it too."""
+    try:
+        l98.required()
+        hiding_hyprctl()
+        open(HIDE, "w").close()
+        app = l98.launch("left_width", env=f"PATH={BIN}:$PATH")
+        expect(starting(NOT_LOADED), f"no not-loaded banner with threecol hidden: {shown()[:8]}")
+        os.remove(HIDE)
+        time.sleep(2.0)
+        expect(starting(NOT_LOADED), "the banner went with no Check again: polled?")
+        l13.action("check-again")
+        expect(l13.wait_for(lambda: not starting(NOT_LOADED), 3.0), "the banner stays after Check again")
+        open(HIDE, "w").close()
+        time.sleep(2.0)
+        expect(not starting(NOT_LOADED), "the banner came back with no reload: polled?")
+        l98.set_left_width(app105.root(), 0.33)
+        l98.save(app105.root())
+        expect(l13.wait_for(lambda: starting(NOT_LOADED), 6.0), "no detection after the Save's reload")
+    finally:
+        if os.path.exists(HIDE):
+            os.remove(HIDE)
+        l98.quit_app()
+
+
+@check
 def threecol_not_loaded():
-    """With threecol unloaded, a banner gives the load step; nothing is greyed out. Check again on the banner
-    finds threecol once it is loaded."""
+    """With threecol unloaded, a banner gives the load step and its Check again; nothing is greyed out. Loading
+    threecol (a reload) takes the banner away."""
     try:
         l98.required()
         swap_build(None)
-        app = l98.launch("wrap.focus")
+        l98.launch("wrap.focus")
         expect(starting(NOT_LOADED), f"no not-loaded banner: {shown()[:8]}")
         expect(not missing_count() and "Needs a newer threecol" not in shown(), "greyed out without threecol")
         expect(switch_sensitive(), "wrap.focus's switch is off limits without threecol")
-        swap_build(SO)
         press(button(app105.root(), "Check again"))
-        expect(l13.wait_for(lambda: not starting(NOT_LOADED), 3.0), "the banner stays after Check again")
+        expect(starting(NOT_LOADED), "the banner went on Check again with threecol still unloaded")
+        swap_build(SO)
+        expect(l13.wait_for(lambda: not starting(NOT_LOADED), 4.0), "the banner stays with threecol loaded")
     finally:
         l98.quit_app()
         swap_build(SO)

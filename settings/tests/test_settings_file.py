@@ -119,6 +119,33 @@ end
 """
 
 
+def test_a_table_whose_settings_the_build_all_lacks_is_commented_out_whole():
+    # Builds before #81 have a bool plugin:threecol:wrap: a wrap = { } table, even empty, is a config error.
+    lua = write(CAT, {"wrap.focus": False, "wrap.move": False, "binds.swap": False, "binds.cycle_next": False},
+                missing={"wrap.focus", "wrap.move", "binds.swap"})
+
+    assert lua == HEADER + """
+if hl.get_config("plugin.threecol.left_width") ~= nil then
+    pcall(hl.config, {
+        plugin = {
+            threecol = {
+                -- threecol-settings: needs newer threecol: wrap = {
+                    -- threecol-settings: needs newer threecol: focus = false,
+                    -- threecol-settings: needs newer threecol: move = false,
+                -- threecol-settings: needs newer threecol: },
+                binds = {
+                    -- threecol-settings: needs newer threecol: swap = false,
+                    cycle_next = false,
+                },
+            },
+        },
+    })
+end
+"""
+    assert read(CAT, lua) == {"wrap.focus": False, "wrap.move": False, "binds.swap": False, "binds.cycle_next": False}
+    assert needs_newer(CAT, lua) == {"wrap.focus", "wrap.move", "binds.swap"}
+
+
 def test_a_layout_opts_key_the_build_lacks_is_written_as_a_commented_out_line():
     lua = write(CAT, {}, {"2": {"left_rows": 2, "centre_master": False}}, missing={"centre_master"})
 
