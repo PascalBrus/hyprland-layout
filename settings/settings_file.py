@@ -3,7 +3,7 @@
     lua = write(cat, values, overrides, binds, always)  # values: setting name -> value
     lua = write(cat, values, binds=binds, keep_bound={"SUPER + J"})  # no unbind
     values = read(cat, lua)              # the settings the file sets
-    overrides = read_overrides(cat, lua) # workspace -> {setting name -> value}
+    overrides = read_overrides(cat, lua) # Scope -> {setting name -> value}
     binds = read_binds(cat, lua)         # Bind target Lua -> [Bind]
     keys = read_unbinds(lua)             # the keys import found, unbound in the user's spelling
     keys = read_unbound(lua)             # every key it unbinds when Hyprland loads it
@@ -19,8 +19,8 @@ the file. It runs only once threecol is loaded (GUARD): Hyprland 0.57.2's
 hl.config doesn't raise on a plugin.threecol key it doesn't know, it lists
 "unknown config key" in its config errors and goes on (checked live), and
 Hyprland runs the config once before it loads plugins. Then one
-hl.workspace_rule per workspace with overrides: the user's exact workspace
-string and layout_opts, nothing else, so Hyprland merges it field by field
+hl.workspace_rule per Workspace override, scope (None, workspace): the
+user's exact workspace string and layout_opts, nothing else, so Hyprland merges it field by field
 with the user's own rule for that string. A setting the running threecol
 build lacks (`missing`, #101) is written, globally and in layout_opts, as a
 NEEDS_NEWER comment line holding its value, which read() and
@@ -171,9 +171,9 @@ def _write_config(cat: Catalogue, values: dict, overrides: dict | None, always, 
 
 def _workspace_rules(cat: Catalogue, overrides: dict, missing: set) -> list[str]:
     lines = []
-    for workspace, opts in overrides.items():
+    for (monitor, workspace), opts in overrides.items():
         keys = [s.name for s in cat.settings if s.name in opts]
-        if not keys:
+        if monitor is not None or not keys:  # Monitor overrides aren't written yet
             continue
         lines += [
             "",
@@ -294,7 +294,7 @@ def _read_overrides(cat: Catalogue, text: str) -> tuple[dict, set]:
             in_opts = False
         elif in_opts and (m := _VALUE.match(line)):
             if m[1] in settings and (value := _value(settings[m[1]], m[2])) is not None:
-                overrides.setdefault(workspace, {})[m[1]] = value
+                overrides.setdefault((None, workspace), {})[m[1]] = value
                 if out:
                     commented.add(m[1])
     return overrides, commented

@@ -58,7 +58,7 @@ def test_values_come_from_hyprland_and_the_files_give_their_lines(tmp_path):
     assert got.values == {**live, "wrap.cycle_next": True}
     assert got.also_set == {"left_width": "hyprland.lua:2", "right_width": "hyprland.lua:3",
                             "step": "hyprland.lua:4", "left_rows": "hyprland.lua:5"}
-    assert got.overrides == {"3": {"fill_first": "right"}}
+    assert got.overrides == {(None, "3"): {"fill_first": "right"}}
     assert got.rules == [{"workspaceString": "3", "layout": "threecol"}]
     # The invalid value goes to Couldn't import and the default is used; the call Hyprland worked out.
     assert [(p.where, p.what) for p in got.couldnt] == [

@@ -3,7 +3,7 @@
     found = read(cat, entry)                  # entry: the hyprland.lua
     found = read(cat, entry, skip=settings)   # leave the Settings file out
     found.settings    # name -> Set(value, where), the last one Lua would apply
-    found.overrides   # workspace -> {name -> Set}, from hl.workspace_rule layout_opts
+    found.overrides   # Scope (None, workspace) -> {name -> Set}, from hl.workspace_rule layout_opts
     found.rules       # [{"workspaceString", "layout"}], for hypr.Layouts
     found.couldnt     # [Problem(where, what)]: the Couldn't import list
     found.steps       # [config_locate.Require | Touch], in the order Lua runs them
@@ -244,7 +244,7 @@ def read(cat: Catalogue, entry, skip=None, home=None) -> Found:
 @dataclass
 class Imported:
     values: dict  # every setting -> the value to start from
-    overrides: dict  # workspace -> {name -> value}
+    overrides: dict  # Scope (None, workspace) -> {name -> value}
     also_set: dict  # name -> file:line, for each setting the user's own files set
     couldnt: list  # [Problem]
     rules: list  # for hypr.Layouts
@@ -284,7 +284,7 @@ def import_config(cat: Catalogue, entry, hypr, skip=None, settings_file_sets=fro
     binds, unbind = _binds(found)
     return Imported(
         values=values,
-        overrides={ws: {name: v.value for name, v in opts.items()} for ws, opts in found.overrides.items()},
+        overrides={scope: {name: v.value for name, v in opts.items()} for scope, opts in found.overrides.items()},
         also_set={name: v.where for name, v in found.settings.items()},
         couldnt=couldnt,
         rules=found.rules,
@@ -448,7 +448,7 @@ def _workspace_rule(self, path, args, line, context):
             self.couldnt(path, key_line, f"layout_opts {key} for workspace {workspace}: {value.why};"
                                          " it follows the global value")
             continue
-        self.found.overrides.setdefault(workspace, {})[key] = Set(value, self.where(path, key_line))
+        self.found.overrides.setdefault((None, workspace), {})[key] = Set(value, self.where(path, key_line))
         self.found.steps.append(config_locate.Touch(self.where(path, key_line)))
 
 
