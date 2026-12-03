@@ -101,6 +101,11 @@ def settings_file_errors_and_restore():
     expect(not starting(app105.root(), "New errors"), "the Settings file's error is called new elsewhere")
     expect(any("threecol-settings.lua" in e for e in errors()), f"Hyprland's errors: {errors()}")
     expect(shown(app105.root()).count("Saved") < 2, "a Saved toast for a Save that errors")
+    # Review S4: the Save's toast still says it saved, with Undo Save.
+    expect(wait_shown("Saved, but Hyprland lists errors in the Settings file", 2.0),
+           f"no toast for the Save that errors: {shown(app105.root())[:10]}")
+    expect(any(b.get_name() == "Undo Save" for b in find(app105.root(), role(Atspi.Role.BUTTON))),
+           "no Undo Save after a Save that errors")
     press(button(app105.root(), "Restore previous save"))
     expect(l13.wait_for(lambda: not starting(app105.root(), "Save caused")), "the red banner stays after Restore")
     expect(open(l98.FILE).read() == before, "Restore didn't put the earlier file back")

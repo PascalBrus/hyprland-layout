@@ -1080,6 +1080,7 @@ class Window(Adw.ApplicationWindow):
         self.check_require()
         if self.require is None:
             self.stop_waiting()  # nothing loads the file, so no reload comes until the line is there
+            self.show_save_result(self.saving.unloaded())
         if first and self.require is None:
             self.ask_to_add()
 

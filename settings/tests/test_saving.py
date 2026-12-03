@@ -43,7 +43,7 @@ MINE = "/home/me/.config/hypr/hyprland.lua:22: unknown config key 'general.nonse
 MY_BINDS = 'require("binds"): .../me/.config/hypr/binds.lua:3: attempt to call a nil value'
 
 
-def test_errors_the_reload_brought_are_sorted_and_saved_isnt_said(tmp_path):
+def test_errors_the_reload_brought_are_sorted_and_the_toast_names_them(tmp_path):
     path = tmp_path / "threecol-settings.lua"
     hypr = FakeHypr(path, errors=[MINE])
     flow = Saving(hypr)
@@ -52,12 +52,51 @@ def test_errors_the_reload_brought_are_sorted_and_saved_isnt_said(tmp_path):
     bad = f"{path}:2: unknown config key 'plugin.threecol.bogus'"
     hypr.errors = [MINE, bad, MY_BINDS]
 
-    assert flow.reloaded() is None  # the banners say it
+    # One toast for every Save, which carries Undo Save; the banners say the rest.
+    assert flow.reloaded() == "Saved, but Hyprland lists errors in the Settings file"
     assert flow.found.settings_file == (bad,)
     assert flow.found.lines == (2,)
     assert flow.found.elsewhere == (MY_BINDS,)
     assert flow.found.old == (MINE,)
     assert flow.errors == [MINE, bad, MY_BINDS]  # for the menu item
+
+
+def test_new_errors_only_elsewhere_still_say_saved(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    hypr = FakeHypr(path)
+    flow = Saving(hypr)
+    flow.save(path, "new\n")
+    hypr.errors = [MY_BINDS]
+
+    assert flow.reloaded() == "Saved, but Hyprland lists new errors in your config"
+
+
+def test_a_save_no_require_loads_yet_says_so_once(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    path.write_text("old\n")
+    flow = Saving(FakeHypr(path))
+    flow.save(path, "new\n")
+
+    assert flow.unloaded() == "Saved, but your config doesn't load the Settings file yet"
+    assert flow.waiting == "reload"  # adding the line reloads, and that reload still sorts
+    assert flow.unloaded() is None  # once
+
+
+def test_the_first_save_no_require_loads_leaves_it_to_the_dialog(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    flow = Saving(FakeHypr(path))
+    flow.save(path, "new\n")  # made the file: nothing to undo, and the consent dialog asks for the line
+
+    assert flow.unloaded() is None
+
+
+def test_a_save_that_said_its_toast_already_says_nothing_more_when_nothing_loads_it(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    path.write_text("old\n")
+    flow = Saving(FakeHypr(path, running=False))
+
+    assert flow.save(path, "new\n") == "Saved. Takes effect the next time Hyprland starts"
+    assert flow.unloaded() is None
 
 
 def test_no_reload_in_time(tmp_path):
@@ -105,7 +144,7 @@ def test_autoreload_off_waits_for_any_reload_with_no_timeout(tmp_path):
     assert flow.timed_out() is None
     assert flow.unapplied
 
-    assert flow.reloaded() is None  # hyprctl reload, by the user
+    assert flow.reloaded() == "Saved, but Hyprland lists new errors in your config"  # hyprctl reload, by the user
     assert not flow.unapplied
     assert flow.found.elsewhere == (MY_BINDS,)  # sorted against the list read at the first Save
     assert flow.found.old == (MINE,)
