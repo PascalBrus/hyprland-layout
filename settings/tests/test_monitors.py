@@ -1,6 +1,8 @@
+import pytest
+
 from catalogue import load
 from model import Model
-from monitors import ALL, EVERY_MONITOR, INHERITED, Choice, Monitor, Shown, choices, known, overridden, shown
+from monitors import ALL, EVERY_MONITOR, INHERITED, Choice, Monitor, Shown, choices, known, overridden, shown, typed
 
 # Trimmed from `hyprctl monitors all -j` on Hyprland 0.57.
 REPLY = [
@@ -114,3 +116,58 @@ def test_back_to_all_monitors_clears_just_that_monitors_override():
     assert overridden(m, LAPTOP) == set()
     assert m.overrides() == {("Other", None): {"left_rows": 0}, (None, "3"): {"left_rows": 3}}
     assert m.changed_overrides() == {((LAPTOP, None), "left_rows")}
+
+
+ULTRAWIDE = "Samsung Electric Company LS49A950U H4ZT101005"
+OFFICE = "Dell Inc. DELL U2720Q 8XYZ"
+
+
+def test_a_monitor_with_overrides_hyprland_doesnt_know_is_listed_not_connected_after_the_known_ones():
+    m = Model(CAT, {}, {(OFFICE, None): {"left_rows": 1}, (LAPTOP, None): {"left_rows": 0},
+                        (None, "3"): {"left_rows": 2}})
+
+    got = choices(known(REPLY), m)
+
+    assert [(c.monitor, c.label, c.short, c.why_not) for c in got] == [
+        (None, ALL, ALL, None),
+        (LAPTOP, f"eDP-1 · {LAPTOP} · disabled", "eDP-1", None),
+        (ULTRAWIDE, f"DP-1 · {ULTRAWIDE}", "DP-1", None),
+        (OFFICE, f"{OFFICE} · not connected", OFFICE, None),
+    ]
+
+
+def test_an_unknown_monitor_with_no_overrides_left_stays_listed_until_save_then_leaves():
+    m = Model(CAT, {}, {(OFFICE, None): {"left_rows": 1}, (LAPTOP, None): {"left_rows": 0}})
+    m.clear_override((OFFICE, None), "left_rows")
+    m.clear_override((LAPTOP, None), "left_rows")
+
+    assert OFFICE in [c.monitor for c in choices(known(REPLY), m)]
+
+    m.mark_saved()
+
+    assert [c.monitor for c in choices(known(REPLY), m)] == [None, LAPTOP, ULTRAWIDE]
+
+
+def test_a_typed_description_with_a_closing_bracket_is_refused_with_the_reason():
+    with pytest.raises(ValueError, match=r"has a \], which a workspace rule's m\[desc:…\] can't hold"):
+        typed("Acme [Pro] 27")
+
+
+def test_a_blank_typed_description_is_refused():
+    with pytest.raises(ValueError, match="Type the monitor's description"):
+        typed("  ")
+
+
+def test_a_typed_description_is_kept_without_surrounding_space():
+    assert typed("  Dell Inc. DELL U2720Q \n") == "Dell Inc. DELL U2720Q"
+
+
+def test_an_added_monitor_is_listed_not_connected_until_save_drops_it_empty():
+    m = Model(CAT, {})
+    m.add_scope((typed(OFFICE), None))
+
+    assert choices(known(REPLY), m)[-1].label == f"{OFFICE} · not connected"
+
+    m.mark_saved()
+
+    assert [c.monitor for c in choices(known(REPLY), m)] == [None, LAPTOP, ULTRAWIDE]
