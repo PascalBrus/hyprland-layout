@@ -5,7 +5,9 @@ from textwrap import dedent
 import pytest
 
 from catalogue import load
-from lua_import import read
+from lua_import import import_config, read
+from model import Model
+from settings_file import read_overrides, write
 
 CAT = load()
 LAPTOP = "Chimei Innolux 0x1521"
@@ -79,3 +81,25 @@ def test_whitespace_around_the_statements_gives_the_same_scope(tmp_path, workspa
 
     assert overrides(found) == {scope: {"left_rows": 2}}
     assert found.couldnt == []
+
+
+class NotRunning:
+    def running(self):
+        return False
+
+
+def test_imported_monitor_rules_save_and_read_back_as_the_same_scopes(tmp_path):
+    got = import_config(CAT, entry(tmp_path, f"""\
+        hl.workspace_rule({{ workspace = "3", layout_opts = {{ left_rows = 1 }} }})
+        hl.workspace_rule({{ workspace = "r[3-3]m[desc:{LAPTOP}]", layout_opts = {{ left_rows = 3 }} }})
+        hl.workspace_rule({{ workspace = " m[desc:{LAPTOP}]", layout_opts = {{ left_rows = 2 }} }})
+        """), NotRunning())
+    m = Model(CAT, {})
+    m.take(got.values, got.overrides, got.binds, got.unbind)
+
+    saved = write(CAT, m.values(), m.overrides())
+
+    assert f'workspace = "m[desc:{LAPTOP}]"' in saved
+    assert f'workspace = "r[3-3] m[desc:{LAPTOP}]"' in saved
+    assert read_overrides(CAT, saved) == {(None, "3"): {"left_rows": 1}, (LAPTOP, None): {"left_rows": 2},
+                                          (LAPTOP, "3"): {"left_rows": 3}}
