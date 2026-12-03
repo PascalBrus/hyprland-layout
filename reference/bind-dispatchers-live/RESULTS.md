@@ -231,3 +231,23 @@ A probe for the dialogs: a bare libadwaita app opening an `Adw.Dialog` or an `Ad
 A probe for `hl.unbind`: after `hl.bind("SUPER + K", …)`, `hl.unbind` with `super + k`, `SUPER+K` or `SUPER + k` removes it; `MOD4 + K` doesn't, nor `SHIFT + SUPER + K` for a bind on `SUPER + SHIFT + K`. It ignores case and spaces, not modifier names or order, as `keys.key_string` says.
 
 Also rerun, all PASS: `live109.py` 3/3, `live110.py` 5/5, `live111.py` 3/3, `live112.py` 2/2, `live117.py` 3/3, `live118.py` 2/2 (the new `widths.gif` included), `live108.py` 3/3, `live105.py` 6/6.
+
+## #113: finding hyprland.lua and adding the require (2026-12-03)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from branch `ticket/113` (on `settings-app-103-rest`), `live113.py all`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `finds_the_running_config` | No `--config`: "Config: …/nest/hyprland.lua · Settings file: …/nest/threecol-settings.lua", found from the nested instance's `/proc/<pid>/cmdline` (`--config …/nest/hyprland.lua`) | PASS |
+| `written_first_then_loaded_and_watched` | First Save: the Settings file exists and `hyprland.lua` is unchanged while the consent dialog shows; **Add it for me** appends the marker and `require("threecol-settings")` last, same inode, after a backup in `nest/state/threecol-settings/`; `left_width` is 0.3 after the reload, no config errors; writing 0.35 into the Settings file reloads by itself | PASS |
+| `no_errors_before_threecol_loads` | With the line in place and threecol unloaded (as when Hyprland first runs the config, before it loads plugins): no config errors; loaded again: 0.3 and no errors | PASS |
+| `missing_line_banner` | The line taken out: the banner on start; its **Add the line…** opens the dialog; Add puts the line back and the banner goes | PASS |
+| `warns_about_settings_after_the_line` | `hl.config` setting `right_width` after the line: the warning names `hyprland.lua:<line>` | PASS |
+| `only_copy_when_it_cant_be_written` | `hyprland.lua` mode 0444: Add isn't a response, the file stays as it was | PASS |
+| `move_rewrites_the_require` | Moving to `app/threecol.lua`: nothing changes before the consent; after it the line reads `require("app.threecol")`, same inode, the old file is gone, no config errors, 0.3 still applied, and the next start shows the new path | PASS |
+
+**Found (and fixed):** the Settings file's `pcall(hl.config, { plugin = { threecol = … } })` lists an `unknown config key` per setting whenever threecol isn't loaded, and Hyprland runs the config once before it loads any plugin (`hl.plugin.load` and hyprpm both load after the config's first run, then reload). So the error overlay would show on every start until threecol loads. Probed in the nested instance: `hl.get_config("plugin.threecol.left_width")` (and its `:` form) gives 0.25 with threecol loaded and nil without, and an unknown option gives nil. The Settings file now wraps the `pcall` in `if hl.get_config("plugin.threecol.left_width") ~= nil then … end`: with threecol unloaded, 0 config errors over 3 s of polling, against an error on every poll with the bare `pcall`.
+
+Also rerun, all PASS: `live105.py` 6/6, `live111.py` 3/3, `live119.py gif_plays_in_inspector` (it now starts the app with `config_locate.locate`).
+
