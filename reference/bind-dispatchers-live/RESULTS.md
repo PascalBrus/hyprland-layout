@@ -251,3 +251,24 @@ Also rerun, all PASS: `live109.py` 3/3, `live110.py` 5/5, `live111.py` 3/3, `liv
 
 Also rerun, all PASS: `live105.py` 6/6, `live111.py` 3/3, `live119.py gif_plays_in_inspector` (it now starts the app with `config_locate.locate`).
 
+
+## #114: Save applies, with reload and error sorting (2026-12-03)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from branch `ticket/114` (on `settings-app-103-rest`), `live98.py all` and `live114.py all`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `live98.py one_save_one_reload` | With `hyprland.lua` requiring the Settings file: one Save (`left_width` 0.31) gives exactly one `configreloaded>>` on socket2 over 4 s, and `left_width` is 0.31 | PASS |
+| `live98.py layout_opts_reach_a_live_workspace` | Left Row limit 0 saved for workspace 3: T2 moves from Left to Right of Master with no `hyprctl reload` | PASS |
+| `live114.py saved_once_reloaded` | A clean Save: the **Saved** toast within the 3 s wait, no banner | PASS |
+| `live114.py settings_file_errors_and_restore` | An override for workspace 7, which `extra.lua`'s wrapped `hl.workspace_rule` refuses: "Save caused 1 error in the Settings file (line …)", no yellow banner, no Saved toast; **Restore previous save** writes the earlier file back byte for byte, Hyprland lists no errors, the banner goes, Workspace 7 is gone and the header says Saved | PASS |
+| `live114.py new_errors_elsewhere_and_old_ones` | An error in `extra.lua:1` from before Save and one at `extra.lua:2` that appears with it: the yellow banner names `extra.lua:2` only, no red banner, and the menu holds **Hyprland config has errors (2)** | PASS |
+| `live114.py autoreload_off` | `misc.disable_autoreload`: "Saved, not applied yet", the "Autoreload is off" banner with **Copy command**, `left_width` not applied 2 s later; after `hyprctl reload` the header says Saved, the banner goes, 0.33 applied | PASS |
+| `live114.py hyprland_not_running` | Started without `HYPRLAND_INSTANCE_SIGNATURE`: "Saved. Takes effect the next time Hyprland starts", the file written | PASS |
+
+Probed in the nested instance: `hyprctl -j configerrors` names a file as `<path>:<line>:`, after `require("<module>"): ` for an error raised in a required file, and Lua cuts a long path to `...<its end>`; a syntax error in a required file is two entries, both naming the file. `misc:disable_autoreload` reads as `{"bool": …}`. `hyprctl dispatch` empties the error list, as `hyprctl eval` does, so `live114.py` reloads once after starting the app.
+
+**Found (and fixed):** #113's `Window.moved(new, require)` hid the clash toast's `moved(move)`, so a combo taken from another target raised a TypeError and showed no "taken from · Undo" toast (`live110.py` 2/5). Renamed to `settings_moved`.
+
+Also rerun, all PASS: `live110.py` 5/5, `live113.py` 7/7, `live105.py` 6/6, `live106.py` 4/4, `live108.py` 3/3, `live111.py` 3/3, `live112.py` 2/2.
