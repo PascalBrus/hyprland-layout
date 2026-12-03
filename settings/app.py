@@ -1206,7 +1206,7 @@ class Window(Adw.ApplicationWindow):
             return
         self.check_require()
         if self.require is None:
-            self.moved(new, None)  # nothing loads it yet: Save asks for the line
+            self.settings_moved(new, None)  # nothing loads it yet: Save asks for the line
             return
         line = config_locate.require_line(self.entry, new)
         why = config_locate.cant_edit(self.require.file)
@@ -1218,9 +1218,9 @@ class Window(Adw.ApplicationWindow):
                      " or you copy it and change it yourself.")
         require = self.require
         self.ask(f"Move the Settings file to {new.name}?", body, line,
-                 None if why else lambda: self.moved(new, require))
+                 None if why else lambda: self.settings_moved(new, require))
 
-    def moved(self, new, require):
+    def settings_moved(self, new, require):
         try:
             config_locate.move_settings(self.entry, self.path, new, require, self.state)
         except (OSError, ValueError) as e:
