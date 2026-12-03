@@ -28,6 +28,8 @@ makes it clean again; the same goes for a Bind target's combos. A scope
 stays listed until Save, even with no overrides left; Save drops it.
 """
 
+import re
+
 from catalogue import Catalogue, Dispatcher, valid
 from clashes import Move, take, undo
 from keys import DESCRIPTION, FIXED, SWITCHES, Bind, ComboError, parse
@@ -247,8 +249,18 @@ class Model:
 
 
 def _check(scope: Scope) -> None:
-    _monitor, workspace = scope
-    if workspace is not None and not workspace.strip():
+    """ValueError unless the scope can be written as a Hyprland workspace rule."""
+    monitor, workspace = scope
+    if monitor is None and workspace is None:
+        raise ValueError("an override needs a monitor or a workspace")
+    if monitor is not None and not monitor.strip():
+        raise ValueError("a monitor needs a description")
+    if monitor is not None and workspace is not None:
+        # Written as r[N-N] m[desc:…]: Hyprland can't combine name: with m[...].
+        if not re.fullmatch(r"[1-9][0-9]*", workspace):
+            raise ValueError(f"a Monitor workspace override needs a numbered workspace, not {workspace!r}: "
+                             "Hyprland can't match a named workspace on one monitor")
+    elif workspace is not None and not workspace.strip():
         raise ValueError("a workspace needs a name or number")
 
 

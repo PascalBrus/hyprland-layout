@@ -373,6 +373,35 @@ def test_scopes_on_one_workspace_are_kept_apart():
     assert m.override((WIDE, "3"), "left_rows") is None
 
 
+@pytest.mark.parametrize("scope", SCOPES)
+def test_a_global_only_setting_is_refused_in_every_scope(scope):
+    m = Model(CAT, {})
+
+    with pytest.raises(ValueError, match="global only"):
+        m.set_override(scope, "min_width", 0.2)
+    assert m.overrides() == {} and not m.dirty
+
+
+@pytest.mark.parametrize("workspace", ["name:web", "special:scratch", "0", "-1", "r[1-3]", "1.5", " 3", ""])
+def test_a_monitor_workspace_override_takes_only_a_positive_workspace_number(workspace):
+    m = Model(CAT, {})
+
+    with pytest.raises(ValueError, match="numbered workspace"):
+        m.set_override((LAPTOP, workspace), "left_rows", 0)
+    with pytest.raises(ValueError, match="numbered workspace"):
+        m.add_scope((LAPTOP, workspace))
+    assert m.scopes() == [] and not m.dirty
+
+
+def test_a_scope_names_a_monitor_or_a_workspace():
+    m = Model(CAT, {})
+
+    for scope in [(None, None), ("", None), ("  ", "3")]:
+        with pytest.raises(ValueError):
+            m.add_scope(scope)
+    assert m.scopes() == []
+
+
 # ---- import ----
 
 
