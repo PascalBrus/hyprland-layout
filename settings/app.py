@@ -534,12 +534,13 @@ class Window(Adw.ApplicationWindow):
             self.monitor_back.set_visible(s.source is None)
         if getattr(self, "reset_button", None) and isinstance(self.selected, catalogue.Setting):
             self.reset_button.set_visible(self.selected.name in self.model.changed_globals())
-            if self.selected.per_workspace and hasattr(self, "workspace_widgets"):
-                for r in workspace_rows(self.model, self.selected, self.layouts):
-                    if r.scope in self.workspace_widgets:
-                        text, dot = self.workspace_widgets[r.scope]
-                        text.set_label(r.text)
-                        dot.set_visible(r.dirty)
+        if isinstance(self.selected, catalogue.Setting) and self.selected.per_workspace:
+            for r in workspace_rows(self.model, self.selected, self.layouts, self.viewing.monitor):
+                if r.scope in getattr(self, "workspace_widgets", {}):
+                    text, dot, row, note = self.workspace_widgets[r.scope]
+                    text.set_label(r.text)
+                    dot.set_visible(r.dirty)
+                    row.set_subtitle(_joined(r.source, note))
 
     # ── key clashes ──────────────────────────────────────────────────────
 
@@ -677,6 +678,9 @@ class Window(Adw.ApplicationWindow):
                                      wrap=True, selectable=True, css_classes=["dim-label"]))
             if self.viewing.monitor is not None:
                 box.append(self._monitor_setting_group(entry))
+                if entry.per_workspace:
+                    box.append(self._workspace_group(entry))
+                    box.get_last_child().set_sensitive(not lacks)
             else:
                 box.append(self._setting_group(entry))
                 self.global_warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
@@ -1024,34 +1028,44 @@ class Window(Adw.ApplicationWindow):
         return group
 
     def _workspace_group(self, setting):
-        """The Per workspace list: a row per workspace, then Add a workspace."""
-        group = Adw.PreferencesGroup(title="Per workspace")
-        self.workspace_widgets = {}  # Scope -> (value label, dirty dot), kept current by refresh()
+        """The Per workspace list: a row per workspace, then Add a workspace.
+
+        Under a monitor each row shows what applies there and where it comes from
+        (subtitle); its control and ↺ edit the Monitor workspace override only.
+        """
+        monitor = self.viewing.monitor
+        group = Adw.PreferencesGroup(title="Per workspace" if monitor is None
+                                     else f"Per workspace on {self.viewing.short}")
+        # Scope -> (value label, dirty dot, row, note), kept current by refresh()
+        self.workspace_widgets = {}
         saved = settings_file.read_overrides(self.cat, self.saved_text or "")
-        for r in workspace_rows(self.model, setting, self.layouts):
+        for r in workspace_rows(self.model, setting, self.layouts, monitor):
             title = resolve.workspace_title(r.scope[1])
             note = r.note or ""
             if setting.name in self.detected.missing and setting.name in saved.get(r.scope, {}):
                 note = _not_applied(saved[r.scope][setting.name])
-            row = Adw.ActionRow(title=title, subtitle=note, use_markup=False)
+            row = Adw.ActionRow(title=title, subtitle=_joined(r.source, note), use_markup=False)
             text = Gtk.Label(label=r.text, css_classes=["dim-label"])
             dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], visible=r.dirty, tooltip_text="Unsaved change")
-            self.workspace_widgets[r.scope] = (text, dot)
+            self.workspace_widgets[r.scope] = (text, dot, row, note)
             if r.overridden:
-                # ↺ goes back to global; the control edits the workspace's own value.
+                # ↺ goes back to what is under it; the control edits the scope's own value.
+                tip = "Back to global" if monitor is None else f"Back to what applies on {self.viewing.short}"
                 back = Gtk.Button(icon_name="edit-undo-symbolic", valign=Gtk.Align.CENTER,
-                                  tooltip_text="Back to global", css_classes=["flat"])
-                back.update_property([Gtk.AccessibleProperty.LABEL], ["Back to global"])
+                                  tooltip_text=tip, css_classes=["flat"])
+                back.update_property([Gtk.AccessibleProperty.LABEL], [tip])
                 back.connect("clicked", lambda *_, scope=r.scope: self.clear_override(scope, setting.name))
                 row.add_suffix(back)
                 for widget in self._control(setting, self.model.override(r.scope, setting.name),
                                             lambda v, scope=r.scope: self.change_override(scope, setting.name, v)):
                     row.add_suffix(widget)
             else:
-                # Following global: no control, so it can't go stale when the global value moves.
+                # Following what is under it: no control, so it can't go stale when that moves.
                 row.add_suffix(text)
                 own = Gtk.Button(label="Set its own", valign=Gtk.Align.CENTER, css_classes=["flat"],
-                                 tooltip_text="Give this workspace its own value, starting from the global one")
+                                 tooltip_text="Give this workspace its own value, starting from the global one"
+                                 if monitor is None else f"Give this workspace its own value on "
+                                 f"{self.viewing.short}, starting from what applies there")
                 own.connect("clicked", lambda *_, scope=r.scope: self.own_value(scope, setting.name))
                 row.add_suffix(own)
             row.add_suffix(dot)
@@ -1062,7 +1076,8 @@ class Window(Adw.ApplicationWindow):
             self.workspace_warnings[r.scope] = (warning_row, warnings)
         # The text is kept exactly as typed: it is the rule's workspace string.
         add = Adw.EntryRow(title="Add a workspace")
-        add.set_tooltip_text("A workspace as a rule names it: 3, name:web, special:scratch")
+        add.set_tooltip_text("A workspace as a rule names it: 3, name:web, special:scratch" if monitor is None
+                             else "A workspace number: Hyprland can't match a named workspace on one monitor")
         button = Gtk.Button(label="Add", valign=Gtk.Align.CENTER, sensitive=False, css_classes=["flat"])
         add.connect("changed", lambda row: button.set_sensitive(bool(row.get_text().strip())))
         add.connect("entry-activated", lambda row: self.add_workspace(row.get_text()))
@@ -1129,7 +1144,7 @@ class Window(Adw.ApplicationWindow):
         self.refresh()
 
     def own_value(self, scope, name):
-        self.model.set_override(scope, name, self.model.value(name))
+        self.model.set_override(scope, name, self.model.applies(name, *scope)[0])
         self.show_inspector()
         self.refresh()
 
@@ -1139,10 +1154,12 @@ class Window(Adw.ApplicationWindow):
         self.refresh()
 
     def add_workspace(self, workspace):
+        monitor = self.viewing.monitor
         try:
-            self.model.add_scope((None, workspace))
+            self.model.add_scope((None, workspace) if monitor is None else (monitor, workspace.strip()))
         except ValueError as e:
-            self.toasts.add_toast(Adw.Toast(title=str(e).capitalize()))
+            why = str(e)
+            self.toasts.add_toast(Adw.Toast(title=why[:1].upper() + why[1:]))
             return
         self.show_inspector()
         self.refresh()
@@ -1822,6 +1839,11 @@ def uninstall(environ, config: str | None = None) -> int:
 def _why(e: Exception) -> str:
     """An error as a toast says it: an OSError's strerror ("Permission denied"), else its message."""
     return getattr(e, "strerror", None) or str(e)
+
+
+def _joined(source, note) -> str:
+    """A Per workspace row's subtitle: where its value comes from, then its note."""
+    return "\n".join(part for part in (source, note) if part)
 
 
 def _not_applied(value) -> str:
