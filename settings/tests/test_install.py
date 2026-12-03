@@ -142,6 +142,16 @@ def test_uninstall_leaves_the_settings_file_and_says_why_the_require_should_go(h
     assert 'require("threecol-settings")' in done.stdout and "hyprland.lua:4" in done.stdout
 
 
+def test_hyprpm_refreshes_the_app_after_building_the_plugin():
+    import tomllib
+
+    steps = tomllib.loads((SETTINGS.parent / "hyprpm.toml").read_text())["threecol"]["build"]
+
+    assert steps[-1] == "settings/install.sh --if-installed || true"
+    assert all(s.startswith("cmake") for s in steps[:-1])
+    assert os.access(INSTALL, os.X_OK)  # hyprpm runs it as a command
+
+
 # ---- the dependency check ----
 
 # Loaded by every python3 install.sh runs (not isolated), this takes away
