@@ -168,6 +168,7 @@ class Window(Adw.ApplicationWindow):
         self.found_binds = got.found_binds
 
     def reimport(self):
+        self.end_move()  # its Undo would act on the imported binds
         try:
             sets = set(settings_file.read(self.cat, self.path.read_text()))
         except (OSError, UnicodeDecodeError):
