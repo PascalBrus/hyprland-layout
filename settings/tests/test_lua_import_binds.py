@@ -164,3 +164,26 @@ def test_a_bind_in_a_loop_that_cant_be_a_targets_is_left_to_hyprctl(tmp_path):
     assert [(p.where, p.what) for p in found.couldnt] == [
         ("hyprland.lua:4", "switch:on:Lid Switch: a bind that runs a Lua function; if it runs a threecol"
                            " dispatcher, redo it in the app")]
+
+
+def test_calls_in_an_if_go_to_couldnt_import_like_calls_in_a_loop(tmp_path):
+    found = read(CAT, entry(tmp_path, """\
+        hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))
+        if os.getenv("LAPTOP") then
+            hl.config({ plugin = { threecol = { left_width = 0.3 } } })
+            hl.unbind("SUPER + H")
+        elseif false then
+            hl.bind("SUPER + L", hl.dsp.layout("resize wider"))
+            hl.workspace_rule({ workspace = "3", layout_opts = { left_rows = 2 } })
+        else
+            require("laptop")
+        end
+        """, laptop='hl.config({ plugin = { threecol = { step = 0.2 } } })\n'))
+
+    assert found.settings == {} and found.overrides == {}
+    assert targets(found) == {FOCUS_LEFT: [Bind("SUPER + H")]}  # the hl.unbind may not run
+    assert [(p.where, p.what) for p in found.couldnt] == [
+        ("hyprland.lua:3", "hl.config in an if"),
+        ("hyprland.lua:6", "hl.bind in an if"),
+        ("hyprland.lua:7", "hl.workspace_rule with layout_opts in an if"),
+        ("hyprland.lua:9", 'require("laptop") in an if: its file isn\'t read')]

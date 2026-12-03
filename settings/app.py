@@ -35,7 +35,6 @@ from search import hits  # noqa: E402
 APP_ID = "io.github.PascalBrus.ThreecolSettings"
 TITLE = "threecol settings"
 DOT = "●"
-RELOAD_WAIT_MS = 1500  # after Save, before asking Hyprland for its binds again
 
 CSS = """
 .dirty-dot { color: @accent_color; font-size: 0.7em; }
@@ -103,6 +102,9 @@ class Window(Adw.ApplicationWindow):
             self.couldnt, self.rules, self.found_binds = [], found.rules, found.binds
         self.layouts = hypr.layouts(self.rules)
         self.move_toast = None  # the "taken from · Undo" toast while it shows
+        # What a saved Settings file unbinds and binds, until Hyprland has loaded it.
+        self.pending_binds = None
+        self.events = self._watch_reloads()
         self.read_live_binds()
         self.settings = {s.name: s for s in self.cat.settings}
         self.entries = {**self.settings, **{d.readme: d for d in self.cat.dispatchers}}
@@ -112,6 +114,7 @@ class Window(Adw.ApplicationWindow):
         self.key_mode = "type"  # the Keys group's Record / Type switch, for the session
         self.recording = None  # (target, its record button) while one records
         self.grab = hypr.KeyGrab([], None)
+        self.grab_for = None  # the (dispatcher, key mode) self.grab was asked for
         self._record_controllers()
 
         self.save_action = Gio.SimpleAction.new("save", None)
@@ -168,6 +171,7 @@ class Window(Adw.ApplicationWindow):
         self.found_binds = got.found_binds
 
     def reimport(self):
+        self.end_move()  # its Undo would act on the imported binds
         try:
             sets = set(settings_file.read(self.cat, self.path.read_text()))
         except (OSError, UnicodeDecodeError):
@@ -323,9 +327,10 @@ class Window(Adw.ApplicationWindow):
         return clashes.doubles(self.model.binds(), self.settled().others, self.model.label)
 
     def moved(self, move):
-        """A combo was taken from another target: say so, with Undo, until the screen is left or Saved."""
+        """A combo was taken from other targets: say so, with Undo, until the screen is left or Saved."""
         self.end_move()
-        toast = Adw.Toast(title=f"{move.combo} taken from {self.model.label(move.taken_from)}",
+        labels = " and ".join(self.model.label(lua) for lua in move.taken_from)
+        toast = Adw.Toast(title=f"{move.combo} taken from {labels}",
                           button_label="Undo", timeout=0, use_markup=False)
         toast.connect("button-clicked", lambda *_: self.undo_move(move))
         toast.connect("dismissed", lambda t: setattr(self, "move_toast", None) if self.move_toast is t else None)
@@ -492,7 +497,11 @@ class Window(Adw.ApplicationWindow):
 
     def _keys_group(self, dispatcher):
         group = Adw.PreferencesGroup(title="Keys")
-        self.grab = hypr.key_grab(os.getpid())
+        # Three hyprctl calls: asked again when another dispatcher opens, the
+        # mode changes or Hyprland reloads, not on every rebuild.
+        if self.grab_for != (dispatcher.readme, self.key_mode):
+            self.grab = hypr.key_grab(os.getpid())
+            self.grab_for = (dispatcher.readme, self.key_mode)
         recording = self.key_mode == "record" and not self.grab.blocked
         record = Gtk.ToggleButton(label="Record", active=recording,
                                   tooltip_text="Press a combo to add it, even one Hyprland already binds")
@@ -890,19 +899,53 @@ class Window(Adw.ApplicationWindow):
             return
         self.model.mark_saved()
         self.saved_text = lua
-        self.unbound, self.bound = settings_file.read_unbound(lua), settings_file.read_bound(lua)
+        # The live binds are the old file's until Hyprland reloads it, which
+        # may be late or, with misc.disable_autoreload, only on hyprctl reload:
+        # the new file's binds count as the app's own from then on.
+        self.pending_binds = (settings_file.read_unbound(lua), settings_file.read_bound(lua))
+        if self.events is None:
+            self.after_reload()
         self.layouts = hypr.layouts(self.rules)
-        # Hyprland reloads the file it watches: ask again for its binds once it has.
-        GLib.timeout_add(RELOAD_WAIT_MS, self.after_reload)
         self.show_inspector()
         self.refresh()
         self.toasts.add_toast(Adw.Toast(title="Saved"))
 
     def after_reload(self):
+        """Hyprland loaded its config again: a saved file's binds are live now, so ask for them."""
+        if self.pending_binds is None:
+            return
+        (self.unbound, self.bound), self.pending_binds = self.pending_binds, None
+        self.grab_for = None
         self.read_live_binds()
         self.show_inspector()
         self.refresh()
-        return False
+
+    def _watch_reloads(self):
+        """Read Hyprland's events (socket2) for configreloaded; None when it can't be reached."""
+        path = hypr.events_socket()
+        if path is None:
+            return None
+        try:
+            conn = Gio.SocketClient().connect(Gio.UnixSocketAddress.new(path), None)
+        except GLib.Error:
+            return None
+        events = Gio.DataInputStream.new(conn.get_input_stream())
+        events.connection = conn  # kept open as long as the stream
+        events.read_line_async(GLib.PRIORITY_DEFAULT, None, self._on_event)
+        return events
+
+    def _on_event(self, events, result):
+        try:
+            line, _ = events.read_line_finish(result)
+        except GLib.Error:
+            line = None
+        if line is None:  # Hyprland closed it: nothing more will say it reloaded
+            self.events = None
+            self.after_reload()
+            return
+        if hypr.reloaded(line.decode(errors="replace")):
+            self.after_reload()
+        events.read_line_async(GLib.PRIORITY_DEFAULT, None, self._on_event)
 
     def restore(self, old):
         """Put back the file a failed Save truncated, as far as that works."""

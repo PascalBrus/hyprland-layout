@@ -8,7 +8,7 @@ For the outside bind, nest/extra.lua binds SUPER + U to an exec_cmd before
 the app starts; after Save it also loads the Settings file, so
 `hyprctl binds -j` shows whether that bind survived. No key is pressed.
 """
-import os, sys, time
+import os, socket, sys, time
 
 S = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, S)
@@ -175,6 +175,74 @@ def outside_bind_is_kept_and_warned_about():
     l8.open_entry(FOCUS)
     shown = warnings_shown(a)
     expect(all(shown.values()), f"after a restart the warning shows on: {shown}")
+    app.quit_app()
+    n.extra("")
+    n.reload()
+
+
+@check
+def reimport_closes_the_toast():
+    """Re-import from my config closes the 'taken from · Undo' toast, whose Undo would act on the imported
+    binds (#122)."""
+    a = start()
+    l8.type_combo(a, "Focus left", "SUPER + Y")
+    l8.type_combo(a, "Focus right", "SUPER + Y")
+    expect(toast_comes(a, "SUPER + Y", "Focus left"), "no toast after the move")
+    app.press(app.button(a, "Re-import from my config"))
+    time.sleep(0.6)
+    expect(not toast(a, "SUPER + Y", "Focus left") and not undo_buttons(a), "the toast outlives Re-import")
+    app.quit_app()
+
+
+def double_bind_on(a, combo):
+    return [x.get_name() for x in app.find(a, app.showing)
+            if x.get_name().startswith(f"Double bind on {combo}: ")]
+
+
+@check
+def save_waits_for_the_reload():
+    """With misc.disable_autoreload on, the binds a Save drops are still live until hyprctl reload: they are
+    still the app's own, not outside, so a combo typed meanwhile gets no double-bind warning; after the
+    reload neither (#122)."""
+    app.fresh()
+    n.extra(f"hl.config({{ misc = {{ disable_autoreload = true }} }})\npcall(dofile, '{FILE}')")
+    n.reload()
+    launch()
+    a = app.root()
+    l8.open_entry(FOCUS)
+    l8.type_combo(a, "Focus left", "SUPER + Y")
+    app.press(app.button(a, "Save"))
+    n.reload()
+    expect(len(l8.binds_on(l8.SUPER, "Y")) == 1, "SUPER + Y isn't live after the first Save and a reload")
+    time.sleep(0.5)
+    app.press(l8.accessible(a, "Remove SUPER + Y")[0])
+    time.sleep(0.4)
+    app.press(app.button(a, "Save"))
+    time.sleep(2.5)  # longer than any fixed wait for a reload
+    expect(len(l8.binds_on(l8.SUPER, "Y")) == 1, "Hyprland reloaded the Settings file with autoreload off")
+    err = l8.type_combo(a, "Focus right", "SUPER + Y")
+    expect(err is None, f"SUPER + Y wasn't taken: {err}")
+    before = double_bind_on(a, "SUPER + Y")
+    expect(not before, f"before the reload, the app's own old bind is called outside: {before}")
+    events = socket.socket(socket.AF_UNIX)
+    events.connect(f"{os.environ['XDG_RUNTIME_DIR']}/hypr/{n.HIS}/.socket2.sock")
+    events.settimeout(3)
+    n.reload()
+    heard = b""
+    try:
+        while b"configreloaded>>" not in heard:
+            heard += events.recv(4096)
+    except socket.timeout:
+        pass
+    events.close()
+    expect(b"configreloaded>>" in heard, "hyprctl reload sent no configreloaded on socket2, which the app waits for")
+    time.sleep(1)
+    after = double_bind_on(a, "SUPER + Y")
+    expect(not after, f"after the reload: {after}")
+    app.press(app.button(a, "Save"))
+    text = l8.file_text()
+    expect('hl.unbind("SUPER + Y")' in text and 'hl.bind("SUPER + Y", hl.dsp.focus({ direction = "right" })' in text,
+           f"SUPER + Y isn't unbound and bound to Focus right: {text!r}")
     app.quit_app()
     n.extra("")
     n.reload()

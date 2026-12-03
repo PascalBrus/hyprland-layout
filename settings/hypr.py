@@ -8,10 +8,13 @@
     hypr.running()               # a Hyprland session hyprctl can reach
     hypr.option("left_rows")     # plugin:threecol:left_rows's live value, or None
 
+    hypr.events_socket()         # socket2, whose lines the app reads
+    hypr.reloaded(line)          # one says Hyprland reloaded its config
+
 Each call does nothing outside a Hyprland session or without hyprctl. More
-calls (configerrors, socket2 events) come with later tickets, behind an
-interface tests can fake (#103): lua_import.import_config takes anything
-with running() and option(), such as this module.
+calls (configerrors) come with later tickets, behind an interface tests can
+fake (#103): lua_import.import_config takes anything with running() and
+option(), such as this module.
 """
 
 import json
@@ -99,8 +102,12 @@ def running() -> bool:
 
 
 def option(name: str):
-    """plugin:threecol:<name>'s live value in Catalogue form; None if the build lacks it."""
-    return option_value(_json("getoption", f"plugin:threecol:{name}"))
+    """plugin:threecol:<name>'s live value in Catalogue form; None if the build lacks it.
+
+    A Catalogue name's dots are colons in Hyprland's: wrap.focus is
+    plugin:threecol:wrap:focus.
+    """
+    return option_value(_json("getoption", "plugin:threecol:" + name.replace(".", ":")))
 
 
 def option_value(reply):
@@ -171,6 +178,19 @@ def key_grab(pid: int) -> KeyGrab:
     """What Hyprland says now about Record mode for the window of `pid`."""
     return KeyGrab.from_hyprctl(_run("binds"), _json("getoption", "binds:disable_keybind_grabbing"),
                                 _json("getprop", f"pid:{pid}", "no_shortcuts_inhibit"))
+
+
+def events_socket(env=os.environ) -> str | None:
+    """Hyprland's event socket (socket2), where it announces configreloaded; None outside a session."""
+    runtime, signature = env.get("XDG_RUNTIME_DIR"), env.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not runtime or not signature:
+        return None
+    return f"{runtime}/hypr/{signature}/.socket2.sock"
+
+
+def reloaded(event: str) -> bool:
+    """Whether a socket2 line says Hyprland has loaded its config again."""
+    return event.rstrip("\n").partition(">>")[0] == "configreloaded"
 
 
 def _json(*args):

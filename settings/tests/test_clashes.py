@@ -20,7 +20,7 @@ def test_a_combo_on_another_target_moves_to_the_new_one():
 
     assert m.combos(FOCUS_LEFT) == (Bind("SUPER + J"),)
     assert m.combos(FOCUS_DOWN) == (Bind("SUPER + Down"),)
-    assert move.combo == "SUPER + J" and move.taken_from == FOCUS_DOWN
+    assert move.combo == "SUPER + J" and move.taken_from == (FOCUS_DOWN,)
     assert m.changed_targets() == {FOCUS_LEFT, FOCUS_DOWN}
 
 
@@ -35,13 +35,33 @@ def test_undo_puts_both_targets_back():
     assert not m.dirty
 
 
+FOCUS_RIGHT = 'hl.dsp.focus({ direction = "right" })'
+
+
+def test_a_combo_import_left_on_two_targets_moves_from_both_and_undo_gives_both_back():
+    m = Model(CAT, {})
+    m.take({}, {}, {FOCUS_DOWN: [Bind("SUPER + J")], FOCUS_RIGHT: [Bind("SUPER + L"), Bind("SUPER + J")]})
+
+    move = m.add_combo(FOCUS_LEFT, "SUPER + J")
+
+    assert m.combos(FOCUS_LEFT) == (Bind("SUPER + J"),)
+    assert m.combos(FOCUS_DOWN) == () and m.combos(FOCUS_RIGHT) == (Bind("SUPER + L"),)
+    assert move.taken_from == (FOCUS_DOWN, FOCUS_RIGHT)
+
+    m.undo_move(move)
+
+    assert m.combos(FOCUS_LEFT) == ()
+    assert m.combos(FOCUS_DOWN) == (Bind("SUPER + J"),)
+    assert m.combos(FOCUS_RIGHT) == (Bind("SUPER + L"), Bind("SUPER + J"))
+
+
 def test_an_unsaved_combo_moves_too():
     m = Model(CAT, {})
     m.add_combo(FOCUS_DOWN, "SUPER + J")
 
     move = m.add_combo(FOCUS_LEFT, "SUPER + J")
 
-    assert move.taken_from == FOCUS_DOWN
+    assert move.taken_from == (FOCUS_DOWN,)
     assert m.combos(FOCUS_DOWN) == () and m.combos(FOCUS_LEFT) == (Bind("SUPER + J"),)
 
 
@@ -136,7 +156,7 @@ def test_a_reserved_combo_typed_in_follows_the_same_rules():
 
     move = m.add_combo(FOCUS_LEFT, "SUPER + L")
 
-    assert move.taken_from == FOCUS_DOWN
+    assert move.taken_from == (FOCUS_DOWN,)
     assert doubles(m.binds(), reserved, m.label) == {(FOCUS_LEFT, "SUPER + L"): [Other("exec_cmd")]}
 
 
@@ -196,6 +216,19 @@ def test_a_bind_in_the_files_the_saved_settings_file_unbinds_isnt_live():
                     unbound=["mod4+j", "SUPER + J"])
 
     assert found == {"SUPER + J": [Other("exec_cmd")]}
+
+
+def test_a_bind_added_later_on_a_combo_the_settings_file_unbinds_is_still_outside():
+    # The user added an exec bind on the app's SUPER + J after the last Save,
+    # before the Settings file loads: its hl.unbind("SUPER + J") removed it,
+    # so only the app's own bind is live. It is still outside (#100): the next
+    # Save must keep the key, so both run, and the chip warns.
+    found = outside([live(64, "J", "HL.Dispatcher(focus)")], own=["SUPER + J"],
+                    files=[mine("SUPER + J", 'hl.dsp.exec_cmd("kitty")', "hyprland.lua:9")],
+                    unbound=["SUPER + J"])
+
+    assert found == {"SUPER + J": [Other('hl.dsp.exec_cmd("kitty")', "hyprland.lua:9", "SUPER + J")]}
+    assert kept(found) == (set(), {"SUPER + J"})
 
 
 # ── what Save can't override (#112) ──────────────────────────────────────

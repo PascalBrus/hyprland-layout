@@ -1,5 +1,7 @@
 from textwrap import dedent
 
+import pytest
+
 from catalogue import load
 from lua_import import read
 
@@ -175,5 +177,19 @@ def test_a_file_it_cant_parse_is_listed_and_what_came_before_is_kept(tmp_path):
     found = read(CAT, entry)
 
     assert values(found) == {"step": 0.1}
+    assert [p.where for p in found.couldnt] == ["hyprland.lua:2"]
+    assert found.couldnt[0].what.startswith("couldn't read the rest of the file")
+
+
+@pytest.mark.parametrize("bad", [r'"\xZZ"', r'"\x4"', r'"\u{}"', r'"\u{zz}"', r'"\u41"', r'"\u{41"',
+                                 r'"\u{110000000}"', r'"\300"', "0x", "0x.", "0xp1"])
+def test_a_malformed_escape_or_number_goes_to_couldnt_import(tmp_path, bad):
+    entry = files(tmp_path, hyprland=f"""\
+        hl.config({{ plugin = {{ threecol = {{ step = 0.1 }} }} }})
+        local x = {bad}
+        """)
+
+    found = read(CAT, entry)  # doesn't raise
+
     assert [p.where for p in found.couldnt] == ["hyprland.lua:2"]
     assert found.couldnt[0].what.startswith("couldn't read the rest of the file")

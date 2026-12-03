@@ -7,10 +7,12 @@ Settings file writes.
     Bind("SUPER + H", {"repeating": True})  # a combo with its bind options
 
 parse raises ComboError, whose message the app shows, for a combo hl.bind
-would refuse or misread. hl.unbind matches its key string case-sensitively
-against what hl.bind was given, so every combo is written one way: each
-modifier by one name in one order, then the key by its xkb keysym name
-(single letters upper case, as in examples/binds.lua).
+would refuse or misread. hl.unbind matches its key string against what
+hl.bind was given ignoring case and spaces, but not the modifier names (MOD4
+isn't SUPER) or their order (key_string; checked live on 0.57.2), so every
+combo is written one way: each modifier by one name in one order, then the
+key by its xkb keysym name (single letters upper case, as in
+examples/binds.lua).
 """
 
 import ctypes
@@ -149,9 +151,11 @@ def recorded(mask: int, base: str) -> str | None:
 
 
 # GDK's button numbers for BTN_LEFT, BTN_MIDDLE and BTN_RIGHT. Every other
-# button is its Linux code - BTN_MISC (256) + 8; 4 to 7 were the scroll buttons.
+# button goes after the old 4-7 scroll ones: its Linux code - (BTN_LEFT - 1)
+# + 4 (gdk/wayland/gdkseat-wayland.c), so BTN_SIDE (275) is 8.
 _GDK_BUTTONS = {1: FIRST_BUTTON, 2: FIRST_BUTTON + 2, 3: FIRST_BUTTON + 1}
 _GDK_OTHER_BUTTONS = 8
+_GDK_TO_CODE = FIRST_BUTTON - 1 - 4
 
 
 def clicked(mask: int, button: int) -> str | None:
@@ -163,7 +167,7 @@ def clicked(mask: int, button: int) -> str | None:
     if button in _GDK_BUTTONS:
         code = _GDK_BUTTONS[button]
     elif button >= _GDK_OTHER_BUTTONS:
-        code = button - _GDK_OTHER_BUTTONS + 256
+        code = button + _GDK_TO_CODE
     else:
         return None
     if not mods or code < FIRST_BUTTON:

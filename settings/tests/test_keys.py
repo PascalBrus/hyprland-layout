@@ -131,11 +131,14 @@ from keys import clicked  # noqa: E402
 
 @pytest.mark.parametrize("mask, button, want", [
     # GDK numbers buttons 1 left, 2 middle, 3 right, and from 8 on the rest
-    # (BTN_SIDE is 8 + 275 - 256 = 27); Hyprland binds the Linux codes.
+    # after the old 4-7 scroll ones (gdk/wayland/gdkseat-wayland.c: code -
+    # (BTN_LEFT - 1) + 4), so BTN_SIDE (275) is 8 and BTN_EXTRA (276) is 9;
+    # Hyprland binds the Linux codes.
     (SUPER, 1, "SUPER + mouse:272"),
     (SUPER, 3, "SUPER + mouse:273"),
     (ALT, 2, "ALT + mouse:274"),
-    (SUPER | SHIFT, 27, "SUPER + SHIFT + mouse:275"),
+    (SUPER | SHIFT, 8, "SUPER + SHIFT + mouse:275"),
+    (SUPER, 9, "SUPER + mouse:276"),
 ])
 def test_a_recorded_click_is_named_by_its_linux_button_code(mask, button, want):
     assert clicked(mask, button) == want
