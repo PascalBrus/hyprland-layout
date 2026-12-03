@@ -401,6 +401,64 @@ hl.workspace_rule({
 - **Changes apply on reload**, the same as global settings: a lower Row limit pushes extra windows to the other side (see [Changing settings](#setting-details)).
 - **Each workspace keeps its own Dividers**, and saves them under its name with `persist`.
 
+### Monitor overrides
+
+A workspace that isn't bound to a monitor goes wherever you are: docked, workspace 1 is on the ultrawide; undocked, it's on the laptop screen, where three columns are too narrow. Monitor overrides give a monitor its own settings, so the same workspace takes another shape there. They are ordinary workspace rules with Hyprland's `m[desc:…]` selector: Hyprland merges every rule that matches a workspace, and threecol reads the result as it reads any `layout_opts`, so threecol itself has nothing to set. The Settings app writes these rules for you; this part is for writing them by hand.
+
+There are three kinds of rule. They win in this order, weakest first:
+
+| | Applies to | `workspace` string | Wins over |
+|---|---|---|---|
+| Global setting | every workspace, on every monitor | (`plugin.threecol` in `hl.config`) | nothing |
+| **Workspace override** | one workspace, on every monitor | `"1"`, `"name:web"` (as above) | the global setting |
+| **Monitor override** | every workspace on one monitor | `"m[desc:<description>]"` | the global setting and every Workspace override |
+| **Monitor workspace override** | one workspace while it is on one monitor | `"r[N-N] m[desc:<description>]"`, `N` the workspace number | everything else |
+
+Each rule sets only the keys it names; every other key comes from a weaker one. The global settings and the Workspace overrides together are **All monitors**: what a monitor gets wherever it has no override of its own. Kept sizes still win over all four until `reset`, as on one monitor.
+
+**Worked example.** On the ultrawide, workspace 1 has three columns with narrow sides. On the laptop, no workspace has a Left zone, and workspace 1 gets a wider Right zone than the rest. The descriptions are made up: use your own (see below).
+
+```lua
+-- Workspace override: workspace 1, on every monitor, narrow sides
+hl.workspace_rule({
+    workspace   = "1",
+    layout_opts = { left_width = 0.20, right_width = 0.20 },
+})
+
+-- Monitor override: every workspace on the laptop, no Left zone
+hl.workspace_rule({
+    workspace   = "m[desc:Lenovo Group Limited 0x8AB1]",
+    layout_opts = { left_rows = 0, centre_master = false },
+})
+
+-- Monitor workspace override: workspace 1 on the laptop, a wider Right zone
+hl.workspace_rule({
+    workspace   = "r[1-1] m[desc:Lenovo Group Limited 0x8AB1]",
+    layout_opts = { right_width = 0.40 },
+})
+```
+
+With the default global settings, that gives:
+
+| | On the ultrawide | On the laptop |
+|---|---|---|
+| Workspace 1 | Left 0.20 \| Master 0.60 \| Right 0.20, from its Workspace override | Master 0.60 \| Right 0.40: no Left zone from the Monitor override, `right_width` from the Monitor workspace override, which beats the Workspace override's 0.20 |
+| Workspace 2 | Left 0.25 \| Master 0.50 \| Right 0.25, the global settings | Master 0.75 \| Right 0.25: no Left zone from the Monitor override |
+
+The rules set `layout_opts` only. They don't set `layout`, which comes from `general.layout` (or a rule of its own), nor `monitor`: Hyprland never binds a workspace to a monitor from a rule whose selector has a `[`, so these rules don't move workspaces anywhere.
+
+**Naming the monitor.** Write the monitor's description after `desc:`, not its connector name (`m[DP-1]`): the connector name can change with another dock or port, the description stays with the screen. `hyprctl monitors all` lists every monitor, disabled ones too (the laptop screen while docked), each with a `description:` line; copy the whole text after `description: `. `desc:` matches any monitor whose description *starts with* that text, so a shortened one such as `m[desc:Lenovo]` matches every Lenovo screen. A description containing `]` can't be written: the `]` would end the selector.
+
+**Only the six per-workspace settings.** A monitor's rules take the same six keys as a Workspace override: `left_width`, `right_width`, `left_rows`, `right_rows`, `fill_first` and `centre_master`. `min_width`, `min_master_width`, `min_row_height`, `step`, `persist` and the `wrap` and `binds` switches stay global, the same on every monitor.
+
+**Named workspaces.** A named workspace can have a Workspace override (`"name:web"`) and gets its monitor's Monitor overrides like any other. It can't have a Monitor workspace override: `r[N-N]` takes workspace numbers, and `name:` can't be combined with `m[…]`.
+
+**Keep these rules last.** Hyprland merges the matching rules key by key in the order they appear in your config, the later winning. So the order in the table holds only if every Workspace override comes first, then the Monitor overrides, then the Monitor workspace overrides. A Workspace override written after a Monitor override would beat it on that workspace. Put these rules after any other workspace rule that sets `layout_opts`, including ones in files you `require` or `dofile` later. A rule with the same `workspace` string as an earlier one is merged into that earlier rule, in its place.
+
+**A workspace that moves to another monitor**, on a dock or undock, takes the new monitor's settings at its next layout pass, or on a reload. Hyprland 0.57 lays a workspace out again when it moves, so in practice that is straight away. Its Kept sizes come along, and are saved under its name with `persist`, so they win over the new monitor's widths until you `reset` it. If the new monitor's Row limit is lower, the windows pushed out go where a lowered Row limit sends them: into a Stack on the other side, else into the other side's free Rows, else they float. Moving the workspace back doesn't put them back.
+
+**Warnings name the workspace, not the monitor.** threecol sees only the merged settings, so a mistake in a Monitor override is reported as, for example, `workspace 1: centre_master needs both side zones, but left_rows is 0; using centre_master = false`, for each workspace on that monitor that lays out. Look for the cause in all the rules that match that workspace on the monitor it's on.
+
 ## Settings in pictures
 
 ### Settings at a glance
