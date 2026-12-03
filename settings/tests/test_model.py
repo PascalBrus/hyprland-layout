@@ -330,6 +330,49 @@ def test_reverting_the_global_value_keeps_the_overrides():
     assert m.changed_globals() == set()
 
 
+# ---- scopes: Workspace, Monitor and Monitor workspace overrides ----
+
+LAPTOP = "Chimei Innolux Corporation 0x1540"
+WIDE = "LG Electronics LG ULTRAWIDE 0x0001"
+SCOPES = [(None, "3"), (LAPTOP, None), (LAPTOP, "3")]
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_each_kind_of_scope_takes_and_clears_an_override(scope):
+    m = Model(CAT, {})
+
+    m.set_override(scope, "left_rows", 0)
+
+    assert m.override(scope, "left_rows") == 0
+    assert m.overrides() == {scope: {"left_rows": 0}}
+    assert m.changed_overrides() == {(scope, "left_rows")}
+    m.clear_override(scope, "left_rows")
+    assert m.override(scope, "left_rows") is None
+    assert m.overrides() == {}
+    assert not m.dirty
+
+
+@pytest.mark.parametrize("scope", SCOPES)
+def test_each_kind_of_scope_left_empty_is_dropped_on_save(scope):
+    m = Model(CAT, {}, {scope: {"left_rows": 0}, (None, "9"): {"left_rows": 2}})
+    m.clear_override(scope, "left_rows")
+    assert m.scopes() == [scope, (None, "9")]  # still listed until Save
+
+    m.mark_saved()
+
+    assert m.scopes() == [(None, "9")]
+
+
+def test_scopes_on_one_workspace_are_kept_apart():
+    m = Model(CAT, {}, {(None, "3"): {"left_rows": 2}, (LAPTOP, None): {"left_rows": 1}})
+
+    m.set_override((LAPTOP, "3"), "left_rows", 0)
+    m.clear_override((None, "3"), "left_rows")
+
+    assert m.overrides() == {(LAPTOP, None): {"left_rows": 1}, (LAPTOP, "3"): {"left_rows": 0}}
+    assert m.override((WIDE, "3"), "left_rows") is None
+
+
 # ---- import ----
 
 
