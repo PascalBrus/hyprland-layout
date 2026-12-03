@@ -1,4 +1,5 @@
-"""Live checks for #127 (spec #124): a Monitor override the Settings app saves, in the nested Hyprland.
+"""Live checks for #127 and #128 (spec #124): Monitor overrides and Monitor workspace overrides the
+Settings app saves, in the nested Hyprland.
 
     python3 -I live124.py all | <id>...
 
@@ -18,6 +19,16 @@ description "TEST-1" and then swaps the rule's `m[desc:TEST-1]` for
 `m[TEST-1]`: the same rule matched by connector name. `verbatim` loads the
 app's text unchanged, with a description no output has, and checks that it
 loads without a config error and matches nothing.
+
+#128 adds a Monitor workspace override for workspace 9 on TEST-1 (side
+widths 0.20, left_rows 2, right_rows 1), written as `r[9-9] m[desc:TEST-1]`
+and, with the same fallback, swapped for `r[9-9] m[TEST-1]`. `rows` moves
+workspace 9 with four windows between the outputs and checks, after the move
+and after a layout pass of its own, the zone widths and each zone's Rows:
+on WAYLAND-1 its Workspace override and the global Row limits (Left 1, Right
+unlimited), on TEST-1 its Monitor workspace override, which beats the
+Monitor override. `reset` resizes on WAYLAND-1, moves to TEST-1, where the
+Kept sizes still win, and checks that `reset` there brings TEST-1's widths.
 
 No key is pressed and the mouse never moves.
 """
@@ -66,12 +77,33 @@ def described():
     return mine, usable, found
 
 
-def settings(description):
+def settings(description, both=None):
+    """The app's Settings file: the Workspace override, the Monitor override and, with `both`, the
+    Monitor workspace override for workspace 9."""
     overrides = {(None, str(WS)): dict(ON_WORKSPACE), (description, None): dict(ON_MONITOR)}
+    if both:
+        overrides[(description, str(WS))] = dict(both)
     lua = settings_file.write(CAT, {}, overrides)
     expect(settings_file.read_overrides(CAT, lua) == overrides,
            f"the Settings file doesn't read back: {settings_file.read_overrides(CAT, lua)}")
     return lua
+
+
+def load_for_test1(both=None):
+    """Loads the app's Settings file for TEST-1, through the connector-name fallback when its
+    description doesn't tell it apart."""
+    mine, usable, _found = described()
+    if usable:
+        load(settings(mine, both))
+        return
+    lua = settings(OUTPUT, both)
+    rules = [f'workspace = "m[desc:{OUTPUT}]",']
+    if both:
+        rules.append(f'workspace = "r[{WS}-{WS}] m[desc:{OUTPUT}]",')
+    for rule in rules:
+        expect(rule in lua, f"no rule {rule!r} in the Settings file")
+        lua = lua.replace(rule, rule.replace("m[desc:", "m["))
+    load(lua)
 
 
 def load(lua):
@@ -116,6 +148,29 @@ def zones(ws, want, what):
     return expect(near(got, want), f"{what}: zone widths {got} on {on(ws)}, want {want}")
 
 
+def rows(ws):
+    """Each zone's Rows (tiles one above the other), left to right, and the titles that float."""
+    m = monitors()[on(ws)]
+    cols = {}
+    for w in n.clients(ws):
+        if not w["floating"]:
+            cols.setdefault(w["at"][0] - m["x"], set()).add(w["at"][1])
+    return [len(cols[x]) for x in sorted(cols)], [w["title"] for w in n.clients(ws) if w["floating"]]
+
+
+def laid_out(ws, widths, want_rows, what):
+    zones(ws, widths, what)
+    got, floating = rows(ws)
+    expect(got == want_rows, f"{what}: Rows per zone {got} on {on(ws)}, want {want_rows}")
+    expect(not floating, f"{what}: floating {floating}")
+
+
+def layout_pass(ws):
+    n.goto(ws)
+    n.spawn(ws, "A9")
+    n.kill("A9")
+
+
 def three():
     move(WS, "WAYLAND-1")
     n.goto(WS)
@@ -133,14 +188,7 @@ def description():
 def wins():
     """Workspace 9 on WAYLAND-1 follows its Workspace override; moved to TEST-1, after its next layout
     pass, the Monitor override wins; moved back, the Workspace override again."""
-    mine, usable, _found = described()
-    if usable:
-        load(settings(mine))
-    else:
-        lua = settings(OUTPUT)
-        rule = f'workspace = "m[desc:{OUTPUT}]",'
-        expect(rule in lua, f"no Monitor override rule {rule!r} in the Settings file")
-        load(lua.replace(rule, f'workspace = "m[{OUTPUT}]",'))
+    load_for_test1()
     three()
     zones(WS, WORKSPACE_ONLY, "workspace 9 on WAYLAND-1")
     move(WS, OUTPUT)
@@ -151,6 +199,50 @@ def wins():
     zones(WS, MONITOR_WINS, "workspace 9 on TEST-1 after its next layout pass")
     move(WS, "WAYLAND-1")
     zones(WS, WORKSPACE_ONLY, "workspace 9 back on WAYLAND-1")
+
+
+ON_BOTH = {"left_width": 0.20, "right_width": 0.20, "left_rows": 2, "right_rows": 1}
+BOTH_WINS = [0.20, 0.60, 0.20]
+
+
+@check
+def rows_follow():
+    """Workspace 9 with four windows: on WAYLAND-1 its Workspace override's widths and the global
+    Row limits; on TEST-1 its Monitor workspace override's widths and Row limits, after the move and
+    after its next layout pass; back on WAYLAND-1 the first again."""
+    load_for_test1(ON_BOTH)
+    three()
+    n.spawn(WS, "A4")
+    laid_out(WS, WORKSPACE_ONLY, [1, 1, 2], "workspace 9 on WAYLAND-1")
+    move(WS, OUTPUT)
+    laid_out(WS, BOTH_WINS, [2, 1, 1], "workspace 9 right after the move to TEST-1")
+    layout_pass(WS)
+    laid_out(WS, BOTH_WINS, [2, 1, 1], "workspace 9 on TEST-1 after its next layout pass")
+    move(WS, "WAYLAND-1")
+    zones(WS, WORKSPACE_ONLY, "workspace 9 right after the move back")
+    got, floating = rows(WS)
+    print(f"  back on WAYLAND-1: Rows per zone {got}, floating {floating}")
+    layout_pass(WS)
+    zones(WS, WORKSPACE_ONLY, "workspace 9 back on WAYLAND-1 after its next layout pass")
+
+
+@check
+def reset():
+    """Kept sizes from WAYLAND-1 come along to TEST-1; `reset` there brings TEST-1's widths."""
+    load_for_test1(ON_BOTH)
+    three()
+    n.focus("A1")
+    n.msg("resize wider")
+    before = shape(WS)
+    move(WS, OUTPUT)
+    layout_pass(WS)
+    after = shape(WS)
+    expect(not near(after, BOTH_WINS), f"Kept sizes lost on the move: {before} -> {after}")
+    n.focus("A1")
+    n.msg("reset")
+    time.sleep(0.3)
+    zones(WS, BOTH_WINS, "workspace 9 on TEST-1 after reset")
+    move(WS, "WAYLAND-1")
 
 
 @check
