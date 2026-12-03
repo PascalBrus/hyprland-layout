@@ -5,7 +5,8 @@ import os
 import pytest
 
 from catalogue import load
-from config_locate import MARKER, add_require, cant_edit, find_require, move_settings, remove_require, require_line
+from config_locate import (MARKER, add_require, cant_edit, consent_note, find_require, move_settings, remove_require,
+                           require_line)
 from lua_import import read
 
 
@@ -160,3 +161,13 @@ def test_a_require_that_shares_its_line_with_other_code_isnt_removed(hypr, tmp_p
     with pytest.raises(ValueError):
         remove_require(require_of(hypr), tmp_path / "state")
     assert hypr.read_text() == "local s = require('threecol-settings') s.go()\n"
+
+
+def test_the_consent_dialog_says_what_the_app_does_to_the_line_or_why_it_cant(tmp_path):
+    state = tmp_path / "state"
+
+    assert consent_note("change", None, state, tmp_path / "hyprland.lua") == (
+        f"The app changes it in {tmp_path / 'hyprland.lua'} for you, after a backup in {state},"
+        " or you copy it and change it yourself.")
+    assert consent_note("remove", "it can't be written", state) == (
+        "The app can't remove it: it can't be written. Copy the line and remove it by hand.")

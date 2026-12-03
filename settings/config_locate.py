@@ -166,6 +166,14 @@ def cant_edit(entry: Path) -> str | None:
     return None
 
 
+def consent_note(verb: str, why: str | None, state: Path, where: Path | None = None) -> str:
+    """The consent dialog's last words: the app does `verb` (add, change, remove) to the line, or why it can't."""
+    if why:
+        return f"The app can't {verb} it: {why}. Copy the line and {verb} it by hand."
+    place = f" in {where}" if where else ""
+    return f"The app {verb}s it{place} for you, after a backup in {state}, or you copy it and {verb} it yourself."
+
+
 def _read_only_fs(path: Path) -> bool:
     try:
         return bool(os.statvfs(path).f_flag & os.ST_RDONLY)

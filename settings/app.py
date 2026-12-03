@@ -1501,10 +1501,7 @@ class Window(Adw.ApplicationWindow):
         why = config_locate.cant_edit(self.entry)
         body = (f"Hyprland loads the Settings file through one line at the end of {self.entry.resolve()}:\n\n"
                 f"{config_locate.MARKER}\n{line}\n\n")
-        if why:
-            body += f"The app can't add it: {why}. Copy the line and add it by hand."
-        else:
-            body += f"The app adds it for you, after a backup in {self.state}, or you copy it and add it yourself."
+        body += config_locate.consent_note("add", why, self.state)
         self.ask("Load the Settings file from your config?", body, f"{config_locate.MARKER}\n{line}",
                  None if why else self.add_require)
 
@@ -1573,11 +1570,7 @@ class Window(Adw.ApplicationWindow):
         line = config_locate.require_line(self.entry, new)
         why = config_locate.cant_edit(self.require.file)
         body = f"The line on {self.require.where} that loads it becomes:\n\n{line}\n\n"
-        if why:
-            body += f"The app can't change it: {why}. Copy the line and change it by hand."
-        else:
-            body += (f"The app changes it in {self.require.file.resolve()} for you, after a backup in {self.state},"
-                     " or you copy it and change it yourself.")
+        body += config_locate.consent_note("change", why, self.state, self.require.file.resolve())
         body += f" Copy line writes the Settings file to {new} too, and keeps {self.path.name} until the line changes."
         require = self.require
         self.ask(f"Move the Settings file to {new.name}?", body, line,
@@ -1634,10 +1627,7 @@ def remove_line_dialog(require, state, answer, removed, failed):
     body = (f"{require.where} loads the Settings file, which stays, with:\n\n{config_locate.MARKER}\n"
             f"{require.call}\n\nWhile it is there Hyprland keeps applying the app's settings, and"
             " deleting the Settings file would stop Hyprland reading the rest of your config. ")
-    if why:
-        body += f"The app can't remove it: {why}. Copy the line and remove it by hand."
-    else:
-        body += f"The app removes it for you, after a backup in {state}, or you copy it and remove it yourself."
+    body += config_locate.consent_note("remove", why, state)
 
     def remove():
         try:
