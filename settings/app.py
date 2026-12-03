@@ -1540,6 +1540,9 @@ def main(argv=None):
     parser.add_argument("--config", metavar="PATH",
                         help="the hyprland.lua to use instead of the running Hyprland's")
     parser.add_argument("--select", metavar="NAME", help="open on this setting, such as left_rows")
+    parser.add_argument("--uninstall", action="store_true",
+                        help="remove the installed app; the Settings file stays, and the app offers to remove"
+                             " the line that loads it")
     args = parser.parse_args(argv)
     GLib.set_prgname("threecol-settings")
     GLib.set_application_name(TITLE)
