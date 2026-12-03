@@ -23,7 +23,6 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parent))
 import catalogue  # noqa: E402
 import clashes  # noqa: E402
-import errors  # noqa: E402
 import history  # noqa: E402
 import hypr  # noqa: E402
 import installer  # noqa: E402
@@ -1124,15 +1123,11 @@ class Window(Adw.ApplicationWindow):
     def show_save_result(self, toast=None):
         """The banners and the menu item from the last Save's errors, and its toast."""
         found = self.saving.found
-        lines = ", ".join(str(n) for n in found.lines)
-        count = len(found.lines) or len(found.settings_file)
-        self.save_banner.set_title(f"Save caused {count} error{'' if count == 1 else 's'} in the Settings file"
-                                   + (f" (line{'' if len(found.lines) == 1 else 's'} {lines})" if lines else ""))
+        self.save_banner.set_title(found.red())
         self.save_banner.set_tooltip_text("\n".join(found.settings_file))
         self.save_banner.set_button_label("Restore previous save" if self.saving.previous is not None else None)
         self.save_banner.set_revealed(bool(found.settings_file))
-        self.new_errors_banner.set_title("New errors in your config since Save: "
-                                         + ", ".join(errors.places(found.elsewhere)))
+        self.new_errors_banner.set_title(found.yellow())
         self.new_errors_banner.set_tooltip_text("\n".join(found.elsewhere))
         self.new_errors_banner.set_revealed(bool(found.elsewhere))
         self.apply_banner.set_revealed(self.saving.unapplied)
@@ -1251,12 +1246,9 @@ class Window(Adw.ApplicationWindow):
         return self.detected.gone and not self.uninstalled and _installed_copy()
 
     def ask_uninstall(self):
-        where = installer.Places(os.environ)
         self.check_require()
-        body = ("threecol isn't loaded, and hyprpm list doesn't name it. Uninstalling removes the app from"
-                f" {where.share}, its command {where.command} and its menu entry. "
-                + installer.left_behind(self.path, self.require))
-        dialog = Adw.AlertDialog(heading="Uninstall the Settings app?", body=body)
+        dialog = Adw.AlertDialog(heading="Uninstall the Settings app?",
+                                 body=installer.offer(installer.Places(os.environ), self.path, self.require))
         dialog.add_response("cancel", "Not now")
         dialog.add_response("uninstall", "Uninstall")
         dialog.set_response_appearance("uninstall", Adw.ResponseAppearance.DESTRUCTIVE)
@@ -1485,11 +1477,11 @@ class Window(Adw.ApplicationWindow):
         self.require_banner.set_title(f"{self.entry.name} doesn't load the Settings file, so Hyprland doesn't use"
                                       " what you save")
         self.require_banner.set_revealed(self.require is None and self.path.exists())
-        after = self.require.after if self.require else ()
-        shown = ", ".join(after[:3]) + (f" and {len(after) - 3} more" if len(after) > 3 else "")
-        self.after_banner.set_title("Your config sets threecol settings or binds after the line that loads the"
-                                    f" Settings file, so they win over Save: {shown}")
-        self.after_banner.set_revealed(bool(after))
+        after = self.require is not None and bool(self.require.after)
+        if after:
+            self.after_banner.set_title("Your config sets threecol settings or binds after the line that loads the"
+                                        f" Settings file, so they win over Save: {self.require.named_after()}")
+        self.after_banner.set_revealed(after)
 
     def ask_to_add(self):
         line = config_locate.require_line(self.entry, self.path)

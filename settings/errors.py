@@ -2,8 +2,8 @@
 
     before = errors.listed(reply)       # hyprctl -j configerrors, read before Save
     found = errors.sort(before, after, path)  # path: the Settings file
-    found.settings_file, found.lines    # red banner: from the Settings file, its line numbers
-    found.elsewhere, errors.places(...) # yellow banner: new since Save, from the user's files
+    found.settings_file, found.red()    # red banner: from the Settings file, with its line numbers
+    found.elsewhere, found.yellow()     # yellow banner: new since Save, from the user's files
     found.old                           # there before Save: only the menu item
 
 An entry names its file as Lua does: `<path>:<line>: …`, the path cut to
@@ -34,6 +34,17 @@ class Sorted:
     elsewhere: tuple = ()
     old: tuple = ()
     lines: tuple = ()  # the Settings file's line numbers in settings_file, in order
+
+    def red(self) -> str:
+        """The red banner's title: what Save caused in the Settings file."""
+        count = len(self.lines) or len(self.settings_file)
+        at = ", ".join(str(n) for n in self.lines)
+        return (f"Save caused {count} error{'' if count == 1 else 's'} in the Settings file"
+                + (f" (line{'' if len(self.lines) == 1 else 's'} {at})" if at else ""))
+
+    def yellow(self) -> str:
+        """The yellow banner's title: the new errors elsewhere, by file:line."""
+        return "New errors in your config since Save: " + ", ".join(places(self.elsewhere))
 
 
 # A file Lua names, cut to "...<its end>" or whole, and the line after it.

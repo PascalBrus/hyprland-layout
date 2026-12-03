@@ -66,3 +66,11 @@ def test_no_errors_after_save():
 def test_places_are_file_and_line_as_hyprland_wrote_them():
     assert places([MINE, MY_BINDS, "no place here"]) == [
         "/home/me/.config/hypr/hyprland.lua:22", ".../me/.config/hypr/binds.lua:3", "no place here"]
+
+
+def test_the_banners_say_how_many_errors_and_where():
+    path = Path("/home/me/.config/hypr/threecol-settings.lua")
+    found = sort([], [f"{path}:3: bad", f"{path}:9: worse", MY_BINDS], path)
+
+    assert found.red() == "Save caused 2 errors in the Settings file (lines 3, 9)"
+    assert found.yellow() == "New errors in your config since Save: .../me/.config/hypr/binds.lua:3"

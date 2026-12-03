@@ -4,6 +4,7 @@
     where = Places(os.environ)       # ~/.local/share/threecol-settings, ~/.local/bin/threecol-settings, …
     installed(where)                 # an install is there: install.sh --if-installed refreshes only then
     uninstall(where)                 # removes exactly what install wrote; returns those paths
+    offer(where, settings, require)  # the plugin-gone dialog's text, ending in left_behind's
     stamp(Path(__file__).parent)     # the commit an installed copy came from; None when run from a clone
 
 Files are copied, never linked: hyprpm runs install.sh in a clone it
@@ -111,6 +112,12 @@ def uninstall(where: Places) -> list[Path]:
         except OSError:
             pass  # not empty: something of the user's is in it
     return removed
+
+
+def offer(where: Places, settings: Path | None, require) -> str:
+    """The plugin-gone dialog's text: why it offers to uninstall, what goes and what stays."""
+    return ("threecol isn't loaded, and hyprpm list doesn't name it. Uninstalling removes the app from"
+            f" {where.share}, its command {where.command} and its menu entry. " + left_behind(settings, require))
 
 
 def left_behind(settings: Path | None, require) -> str:

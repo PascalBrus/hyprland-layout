@@ -43,6 +43,11 @@ class Require:
     files: tuple = ()
     after: tuple = ()
 
+    def named_after(self, shown: int = 3) -> str:
+        """The first `shown` places in `after`, and how many more."""
+        more = len(self.after) - shown
+        return ", ".join(self.after[:shown]) + (f" and {more} more" if more > 0 else "")
+
     @property
     def call(self) -> str:
         """require("module"), as the app shows and writes it."""
