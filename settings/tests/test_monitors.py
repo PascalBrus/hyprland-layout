@@ -106,6 +106,14 @@ def test_the_settings_a_monitor_overrides_are_marked_and_no_others():
     assert overridden(m, None) == set()
 
 
+def test_the_list_marks_a_setting_a_monitor_workspace_override_sets_on_that_monitor_too():
+    m = Model(CAT, {}, {(LAPTOP, "3"): {"right_width": 0.4}, (LAPTOP, None): {"left_rows": 0},
+                        ("Other", "3"): {"fill_first": "right"}, (None, "3"): {"centre_master": False}})
+
+    assert overridden(m, LAPTOP) == {"right_width", "left_rows"}
+    assert overridden(m, "Other") == {"fill_first"}
+
+
 def test_back_to_all_monitors_clears_just_that_monitors_override():
     m = Model(CAT, {"left_rows": 2}, {(LAPTOP, None): {"left_rows": 1}, ("Other", None): {"left_rows": 0},
                                       (None, "3"): {"left_rows": 3}})
