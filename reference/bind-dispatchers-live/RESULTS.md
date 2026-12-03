@@ -272,3 +272,23 @@ Probed in the nested instance: `hyprctl -j configerrors` names a file as `<path>
 **Found (and fixed):** #113's `Window.moved(new, require)` hid the clash toast's `moved(move)`, so a combo taken from another target raised a TypeError and showed no "taken from · Undo" toast (`live110.py` 2/5). Renamed to `settings_moved`.
 
 Also rerun, all PASS: `live110.py` 5/5, `live113.py` 7/7, `live105.py` 6/6, `live106.py` 4/4, `live108.py` 3/3, `live111.py` 3/3, `live112.py` 2/2.
+
+
+## #116: older or missing plugin builds (2026-12-03)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from branch `ticket/116` (on `settings-app-103-rest`), `live116.py all`. The older build is threecol at `163eee8`, built outside the repo and passed in `LIVE116_OLD_SO`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `live116.py older_build_greys_out` | With the older build: "7 settings need a newer threecol" by Save, the Looping rows say "Needs a newer threecol", the `wrap.focus` inspector says "Your threecol build doesn't have this setting yet" with `hyprpm update` and "Saved as off, not applied until you update", its switch isn't sensitive, `left_width` is; a Save applies 0.31 and keeps `focus = false` and the `wrap = {` line commented out, with no config error | PASS |
+| `live116.py newer_build_brings_the_value_back` | Loading the newer build under the running app takes the count away (its reload reruns detection), the switch is sensitive, the header says "Saved; your threecol build changed, Save updates the file" and Save is on; the Save writes `focus = false` as a setting and `wrap:focus` reads false | PASS |
+| `live116.py check_again_and_after_save` | Through a `hyprctl` that hides threecol from `plugin list` while a flag file exists: the not-loaded banner stays 2 s after the flag goes (not polled), **Check again** takes it away, it stays away 2 s after the flag is back, and a Save's reload brings it back | PASS |
+| `live116.py threecol_not_loaded` | threecol unloaded: the not-loaded banner, no count, nothing greyed out; its **Check again** keeps it; loading threecol takes it away | PASS |
+| `live116.py hyprland_not_running` | Started without `HYPRLAND_INSTANCE_SIGNATURE`: "Hyprland isn't running: changes are saved and take effect the next time it starts" with **Check again**, nothing greyed out | PASS |
+
+Probed in the nested instance: `hyprctl plugin load` and `plugin unload` each give one `configreloaded>>` on socket2, so the app redetects when a build is swapped. `hyprctl getoption plugin:threecol:<missing>` prints `no such option`, with or without `-j`.
+
+**Found (and fixed):** builds before #81 have a bool `plugin:threecol:wrap`, so a `wrap = { }` table holding only commented-out lines gave "error setting 'plugin.threecol.wrap': boolean type requires a bool". A table whose settings the build all lacks is now commented out whole.
+
+Also rerun, all PASS: `live98.py` 2/2, `live114.py` 5/5, `live113.py` 7/7, `live105.py` 6/6, `live106.py` 4/4.
