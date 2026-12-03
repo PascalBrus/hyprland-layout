@@ -89,8 +89,7 @@ class App(Adw.Application):
             self.choose_config()
 
     def open_window(self, entry: Path, how: str):
-        found = lua_import.read(catalogue.load(), entry)
-        Window(self, entry, config_locate.settings_file_in(entry, found), how, self.first).present()
+        Window(self, entry, settings_file_of(catalogue.load(), entry), how, self.first).present()
 
     def choose_config(self):
         """Nothing found, or several Hyprlands and none named: the user points to hyprland.lua."""
@@ -1482,8 +1481,7 @@ class Window(Adw.ApplicationWindow):
 
     def check_require(self):
         """Find the require that loads the Settings file; a banner when it's missing or something comes after it."""
-        found = lua_import.read(self.cat, self.entry, skip=self.path)
-        self.require = config_locate.find_require(found, self.path)
+        self.require = require_of(self.cat, self.entry, self.path)
         self.require_banner.set_title(f"{self.entry.name} doesn't load the Settings file, so Hyprland doesn't use"
                                       " what you save")
         self.require_banner.set_revealed(self.require is None and self.path.exists())
@@ -1591,6 +1589,16 @@ class Window(Adw.ApplicationWindow):
         return True
 
 
+def settings_file_of(cat, entry: Path) -> Path:
+    """The Settings file `entry` and the files it requires use: the window's and --uninstall's."""
+    return config_locate.settings_file_in(entry, lua_import.read(cat, entry))
+
+
+def require_of(cat, entry: Path, settings: Path):
+    """The config_locate.Require in `entry` and its files that loads `settings`; None if none does."""
+    return config_locate.find_require(lua_import.read(cat, entry, skip=settings), settings)
+
+
 def _installed_copy() -> bool:
     """This app runs from the install installer.Places names, not from a clone."""
     where = installer.Places(os.environ)
@@ -1690,8 +1698,8 @@ def uninstall(environ, config: str | None = None) -> int:
     located = config_locate.locate(config, environ)
     if located.entry is not None and located.entry.exists():
         cat = catalogue.load()
-        settings = config_locate.settings_file_in(located.entry, lua_import.read(cat, located.entry))
-        require = config_locate.find_require(lua_import.read(cat, located.entry, skip=settings), settings)
+        settings = settings_file_of(cat, located.entry)
+        require = require_of(cat, located.entry, settings)
     removed = installer.uninstall(where)
     print(f"Uninstalled the Settings app: removed {len(removed)} files.")
     print(installer.left_behind(settings, require), flush=True)
