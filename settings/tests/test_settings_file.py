@@ -5,7 +5,7 @@ import pytest
 
 from catalogue import load
 from keys import Bind
-from settings_file import read, read_binds, read_overrides, read_bound, read_unbinds, read_unbound, write
+from settings_file import binds_part, read, read_binds, read_overrides, read_bound, read_unbinds, read_unbound, write
 
 CAT = load()
 
@@ -358,3 +358,17 @@ def test_the_file_with_binds_is_valid_lua(tmp_path):
     path.write_text(write(CAT, EVERY_SETTING_CHANGED, binds=EVERY_TARGET_BOUND))
 
     subprocess.run(["luac", "-p", str(path)], check=True)
+
+
+def test_the_binds_part_is_what_the_bind_lines_say_commented_out_or_not():
+    binds = {FOCUS_LEFT: [Bind("SUPER + H")], SWAP_NEXT: [Bind("SUPER + P")]}
+    lua = write(CAT, {"step": 0.07}, binds=binds, unbind=["MOD4 + H"], theirs={(SWAP_NEXT, "SUPER + P")})
+
+    assert binds_part(lua) == [
+        'hl.unbind("MOD4 + H") -- found by import',
+        'hl.unbind("SUPER + H")',
+        'hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))',
+        'hl.unbind("SUPER + P")',
+        '-- hl.bind("SUPER + P", hl.dsp.layout("swapnext")) -- your own bind makes it; Save can\'t remove that',
+    ]
+    assert binds_part(write(CAT, {"step": 0.07})) == []

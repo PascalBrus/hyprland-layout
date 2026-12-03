@@ -8,6 +8,7 @@
     keys = read_unbinds(lua)             # the keys import found, unbound in the user's spelling
     keys = read_unbound(lua)             # every key it unbinds when Hyprland loads it
     keys = read_bound(lua)               # and binds
+    lines = binds_part(lua)              # its bind lines, commented-out or not
 
 write() gives the header, then pcall(hl.config, {...}) holding the values
 that differ from the Catalogue default, plus those in `always`: the settings
@@ -289,6 +290,12 @@ _UNBOUND = re.compile(r'hl\.unbind\(("(?:[^"\\]|\\.)*")\)')
 def read_unbound(text: str) -> list[str]:
     """Every key the file unbinds when Hyprland loads it (not the kept ones, which are comments)."""
     return [_unlua_string(m[1]) for line in text.splitlines() if (m := _UNBOUND.match(line))]
+
+
+def binds_part(text: str) -> list[str]:
+    """The file's bind lines, the commented-out ones included: what changes when only the binds around
+    the app's change (a key now kept, a combo left to the user's own bind)."""
+    return [line for line in text.splitlines() if line.removeprefix("-- ").startswith(("hl.bind(", "hl.unbind("))]
 
 
 def read_bound(text: str) -> list[str]:

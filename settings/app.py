@@ -79,8 +79,9 @@ class Window(Adw.ApplicationWindow):
         saved, saved_overrides, saved_binds, unreadable, first_start = {}, {}, {}, None, False
         # What the saved Settings file unbinds and binds once Hyprland loads it.
         saved_unbind, self.unbound, self.bound = [], [], []
+        self.saved_text = None  # the Settings file as read or last saved
         try:
-            text = path.read_text()
+            text = self.saved_text = path.read_text()
             saved = settings_file.read(self.cat, text)
             saved_overrides = settings_file.read_overrides(self.cat, text)
             saved_binds = settings_file.read_binds(self.cat, text)
@@ -272,10 +273,15 @@ class Window(Adw.ApplicationWindow):
 
     def refresh(self):
         changed = self.model.changed()
-        self.title.set_subtitle("Unsaved changes" if self.model.dirty else "Saved")
+        # With nothing unsaved, Save may still write another file: a bind in the
+        # user's files came or went, so a key is now kept or left to theirs.
+        stale = not self.model.dirty and self.saved_text is not None and (
+            settings_file.binds_part(self.settings_lua()) != settings_file.binds_part(self.saved_text))
+        self.title.set_subtitle("Unsaved changes" if self.model.dirty
+                                else "Saved; your binds changed, Save updates the file" if stale else "Saved")
         self.couldnt_button.set_label(f"Couldn't import ({len(self.couldnt)})")
         self.couldnt_button.set_visible(bool(self.couldnt))
-        self.save_action.set_enabled(self.model.dirty)
+        self.save_action.set_enabled(self.model.dirty or stale)
         for entry in self.cat.settings:
             _row, value, dot = self.rows[_key(entry)]
             value.set_label(self.model.text(entry.name))
@@ -883,6 +889,7 @@ class Window(Adw.ApplicationWindow):
             self.toasts.add_toast(Adw.Toast(title=f"Couldn't save: {e.strerror}", timeout=0))
             return
         self.model.mark_saved()
+        self.saved_text = lua
         self.unbound, self.bound = settings_file.read_unbound(lua), settings_file.read_bound(lua)
         self.layouts = hypr.layouts(self.rules)
         # Hyprland reloads the file it watches: ask again for its binds once it has.
