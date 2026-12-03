@@ -3,7 +3,8 @@
     python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows]
 
 The thin GTK layer over catalogue, model, controls, per_workspace, search,
-settings_file, resolve, lua_import, clashes and config_locate. It isn't unit-tested; it is checked by running it.
+settings_file, resolve, lua_import, clashes, config_locate, errors and saving. It isn't unit-tested; it is
+checked by running it.
 """
 
 import argparse
@@ -20,9 +21,11 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parent))
 import catalogue  # noqa: E402
 import clashes  # noqa: E402
+import errors  # noqa: E402
 import hypr  # noqa: E402
 import lua_import  # noqa: E402
 import resolve  # noqa: E402
+import saving  # noqa: E402
 import settings_file  # noqa: E402
 import config_locate  # noqa: E402
 from controls import control  # noqa: E402
@@ -35,12 +38,15 @@ from search import hits  # noqa: E402
 APP_ID = "io.github.PascalBrus.ThreecolSettings"
 TITLE = "threecol settings"
 DOT = "●"
+AUTORELOAD_NOTE = "https://github.com/PascalBrus/hyprland-layout/blob/master/settings/README.md#autoreload-off"
 
 CSS = """
 .dirty-dot { color: @accent_color; font-size: 0.7em; }
 .warning-badge { color: @warning_color; }
 .rule-warning { padding: 8px 12px; }
 .gif-placeholder { min-height: 180px; }
+banner.save-errors > revealer > widget { background-color: alpha(@error_color, 0.35); }
+banner.config-warnings > revealer > widget { background-color: alpha(@warning_color, 0.35); }
 """
 
 
@@ -137,6 +143,8 @@ class Window(Adw.ApplicationWindow):
         self.move_toast = None  # the "taken from · Undo" toast while it shows
         # What a saved Settings file unbinds and binds, until Hyprland has loaded it.
         self.pending_binds = None
+        self.saving = saving.Saving(hypr)
+        self.timer = None  # the GLib source of the wait for a Save's reload
         self.events = self._watch_reloads()
         self.read_live_binds()
         self.settings = {s.name: s for s in self.cat.settings}
@@ -172,6 +180,13 @@ class Window(Adw.ApplicationWindow):
         move_to = Gio.SimpleAction.new("move-settings-to", GLib.VariantType.new("s"))
         move_to.connect("activate", lambda _a, where: self.move_settings(Path(where.get_string())))
         self.add_action(move_to)
+        # Restore previous save (the red banner's button) and the error list, also on D-Bus for the live checks.
+        restore = Gio.SimpleAction.new("restore-previous", None)
+        restore.connect("activate", lambda *_: self.restore_previous())
+        self.add_action(restore)
+        config_errors = Gio.SimpleAction.new("config-errors", None)
+        config_errors.connect("activate", lambda *_: self.show_config_errors())
+        self.add_action(config_errors)
 
         self.title = Adw.WindowTitle(title=TITLE)
         header = Adw.HeaderBar(title_widget=self.title)
@@ -194,6 +209,8 @@ class Window(Adw.ApplicationWindow):
         header.pack_start(self.couldnt_button)
         menu = Gio.Menu()
         menu.append("Move Settings file…", "win.move-settings")
+        self.errors_menu = Gio.Menu()  # "Hyprland config has errors", while it has
+        menu.append_section(None, self.errors_menu)
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
 
         # The paths in use, always shown.
@@ -203,6 +220,16 @@ class Window(Adw.ApplicationWindow):
         self.require_banner = Adw.Banner(button_label="Add the line…", use_markup=False)
         self.require_banner.connect("button-clicked", lambda *_: self.ask_to_add())
         self.after_banner = Adw.Banner(use_markup=False)
+        # What the last Save did (#98): errors in the Settings file, new errors elsewhere, autoreload off.
+        self.save_banner = Adw.Banner(button_label="Restore previous save", use_markup=False,
+                                      css_classes=["save-errors"])
+        self.save_banner.connect("button-clicked", lambda *_: self.restore_previous())
+        self.new_errors_banner = Adw.Banner(use_markup=False, css_classes=["config-warnings"])
+        self.apply_banner = Adw.Banner(
+            title="Autoreload is off. Run <tt>hyprctl reload</tt> to apply."
+                  f' <a href="{AUTORELOAD_NOTE}">Autoreload off</a>',
+            button_label="Copy command", use_markup=True)
+        self.apply_banner.connect("button-clicked", lambda *_: self.copy("hyprctl reload", "Copied the command"))
 
         self.toasts = Adw.ToastOverlay(child=self._body())
         view = Adw.ToolbarView(content=self.toasts)
@@ -210,11 +237,15 @@ class Window(Adw.ApplicationWindow):
         view.add_top_bar(self.where_label)
         view.add_top_bar(self.require_banner)
         view.add_top_bar(self.after_banner)
+        view.add_top_bar(self.save_banner)
+        view.add_top_bar(self.new_errors_banner)
+        view.add_top_bar(self.apply_banner)
         self.set_content(view)
         self.show_where()
         self.refresh()
         self.show_inspector()
         self.check_require()
+        self.show_save_result()
         if unreadable:
             self.toasts.add_toast(Adw.Toast(title=unreadable, timeout=0))
         if first_start:
@@ -342,7 +373,8 @@ class Window(Adw.ApplicationWindow):
         stale = not self.model.dirty and self.saved_text is not None and (
             settings_file.binds_part(self.settings_lua()) != settings_file.binds_part(self.saved_text))
         self.title.set_subtitle("Unsaved changes" if self.model.dirty
-                                else "Saved; your binds changed, Save updates the file" if stale else "Saved")
+                                else "Saved; your binds changed, Save updates the file" if stale
+                                else "Saved, not applied yet" if self.saving.unapplied else "Saved")
         self.couldnt_button.set_label(f"Couldn't import ({len(self.couldnt)})")
         self.couldnt_button.set_visible(bool(self.couldnt))
         self.save_action.set_enabled(self.model.dirty or stale)
@@ -946,19 +978,21 @@ class Window(Adw.ApplicationWindow):
         lua = self.settings_lua()
         first = not self.path.exists()
         try:
-            old = self.path.read_text()
-        except (OSError, UnicodeDecodeError):
-            old = None
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            # In place, never temp-and-rename: Hyprland watches this file (#98).
-            with open(self.path, "w") as f:
-                f.write(lua)
+            toast = self.saving.save(self.path, lua)
         except OSError as e:
-            self.restore(old)
             self.toasts.add_toast(Adw.Toast(title=f"Couldn't save: {e.strerror}", timeout=0))
             return
         self.model.mark_saved()
+        self.saved(lua, toast)
+        # The Settings file is written: now the line that loads it, if it's missing.
+        self.check_require()
+        if self.require is None:
+            self.stop_waiting()  # nothing loads the file, so no reload comes until the line is there
+        if first and self.require is None:
+            self.ask_to_add()
+
+    def saved(self, lua, toast):
+        """`lua` is in the Settings file: wait for Hyprland's reload and say what Save did."""
         self.saved_text = lua
         # The live binds are the old file's until Hyprland reloads it, which
         # may be late or, with misc.disable_autoreload, only on hyprctl reload:
@@ -966,14 +1000,81 @@ class Window(Adw.ApplicationWindow):
         self.pending_binds = (settings_file.read_unbound(lua), settings_file.read_bound(lua))
         if self.events is None:
             self.after_reload()
+        self.stop_waiting()
+        if self.saving.waiting == "reload":
+            self.timer = GLib.timeout_add_seconds(saving.TIMEOUT, self.on_timeout)
         self.layouts = hypr.layouts(self.rules)
         self.show_inspector()
         self.refresh()
-        self.toasts.add_toast(Adw.Toast(title="Saved"))
-        # The Settings file is written: now the line that loads it, if it's missing.
-        self.check_require()
-        if first and self.require is None:
-            self.ask_to_add()
+        self.show_save_result(toast)
+
+    def stop_waiting(self):
+        if self.timer is not None:
+            GLib.source_remove(self.timer)
+            self.timer = None
+
+    def on_timeout(self):
+        self.timer = None
+        self.show_save_result(self.saving.timed_out())
+        return GLib.SOURCE_REMOVE
+
+    def on_reloaded(self):
+        """configreloaded: sort the errors a Save brought, and take its binds as live."""
+        toast = self.saving.reloaded()
+        if self.saving.waiting is None:
+            self.stop_waiting()
+        self.after_reload()
+        self.refresh()
+        self.show_save_result(toast)
+
+    def show_save_result(self, toast=None):
+        """The banners and the menu item from the last Save's errors, and its toast."""
+        found = self.saving.found
+        lines = ", ".join(str(n) for n in found.lines)
+        count = len(found.lines) or len(found.settings_file)
+        self.save_banner.set_title(f"Save caused {count} error{'' if count == 1 else 's'} in the Settings file"
+                                   + (f" (line{'' if len(found.lines) == 1 else 's'} {lines})" if lines else ""))
+        self.save_banner.set_tooltip_text("\n".join(found.settings_file))
+        self.save_banner.set_button_label("Restore previous save" if self.saving.previous is not None else None)
+        self.save_banner.set_revealed(bool(found.settings_file))
+        self.new_errors_banner.set_title("New errors in your config since Save: "
+                                         + ", ".join(errors.places(found.elsewhere)))
+        self.new_errors_banner.set_tooltip_text("\n".join(found.elsewhere))
+        self.new_errors_banner.set_revealed(bool(found.elsewhere))
+        self.apply_banner.set_revealed(self.saving.unapplied)
+        self.errors_menu.remove_all()
+        if self.saving.errors:
+            self.errors_menu.append(f"Hyprland config has errors ({len(self.saving.errors)})", "win.config-errors")
+        if toast:
+            self.toasts.add_toast(Adw.Toast(title=toast, use_markup=False))
+
+    def restore_previous(self):
+        """The red banner's Restore previous save: the file before the last Save, written back and loaded."""
+        text = self.saving.previous
+        if text is None:
+            return
+        try:
+            toast = self.saving.restore()
+        except OSError as e:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't restore: {e.strerror}", timeout=0))
+            return
+        self.end_move()
+        self.model = Model(self.cat, settings_file.read(self.cat, text), settings_file.read_overrides(self.cat, text),
+                           settings_file.read_binds(self.cat, text), settings_file.read_unbinds(text))
+        self.saved(text, toast)
+
+    def show_config_errors(self):
+        """Hyprland's whole error list, errors from before a Save included."""
+        group = Adw.PreferencesGroup(description="Hyprland lists these errors in your config now.")
+        for entry in self.saving.errors:
+            group.add(Adw.ActionRow(title=entry, use_markup=False, title_selectable=True))
+        page = Adw.PreferencesPage()
+        page.add(group)
+        header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Hyprland config has errors",
+                                                            subtitle=str(self.entry)))
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(header)
+        Adw.Dialog(child=view, content_width=720, content_height=480).present(self)
 
     def after_reload(self):
         """Hyprland loaded its config again: a saved file's binds are live now, so ask for them."""
@@ -1009,7 +1110,7 @@ class Window(Adw.ApplicationWindow):
             self.after_reload()
             return
         if hypr.reloaded(line.decode(errors="replace")):
-            self.after_reload()
+            self.on_reloaded()
         events.read_line_async(GLib.PRIORITY_DEFAULT, None, self._on_event)
 
     # ── hyprland.lua and the require ─────────────────────────────────────
@@ -1077,9 +1178,9 @@ class Window(Adw.ApplicationWindow):
         if choice in choices:
             choices[choice]()
 
-    def copy(self, text):
+    def copy(self, text, toast="Copied the line"):
         self.get_clipboard().set(text)
-        self.toasts.add_toast(Adw.Toast(title="Copied the line"))
+        self.toasts.add_toast(Adw.Toast(title=toast))
 
     def choose_settings_place(self):
         lua = Gtk.FileFilter(name="Lua files")
@@ -1134,16 +1235,6 @@ class Window(Adw.ApplicationWindow):
         self.show_where()
         self.check_require()
         self.toasts.add_toast(Adw.Toast(title=f"Moved the Settings file to {new}"))
-
-    def restore(self, old):
-        """Put back the file a failed Save truncated, as far as that works."""
-        if old is None:
-            return
-        try:
-            with open(self.path, "w") as f:
-                f.write(old)
-        except OSError:
-            pass
 
 
 def _key(entry):
