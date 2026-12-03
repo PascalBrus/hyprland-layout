@@ -140,3 +140,74 @@ def test_uninstall_leaves_the_settings_file_and_says_why_the_require_should_go(h
     assert (hypr / "hyprland.lua").read_text() == config
     assert f"{hypr / 'threecol-settings.lua'}, stays" in done.stdout
     assert 'require("threecol-settings")' in done.stdout and "hyprland.lua:4" in done.stdout
+
+
+# ---- the dependency check ----
+
+# Loaded by every python3 install.sh runs (not isolated), this takes away
+# what $MISSING names, as a system without it would be.
+TAKE_AWAY = '''
+import os, sys
+missing = os.environ.get("MISSING")
+if missing == "python":
+    sys.version_info = (3, 10, 12, "final", 0)
+elif missing == "gi":
+    class NoGi:
+        def find_spec(self, name, path=None, target=None):
+            if name == "gi":
+                raise ImportError("No module named 'gi'")
+    sys.meta_path.insert(0, NoGi())
+elif missing in ("Gtk", "Adw"):
+    import gi
+    real = gi.require_version
+    def require_version(namespace, version):
+        if namespace == missing:
+            raise ValueError(f"Namespace {namespace} not available")
+        return real(namespace, version)
+    gi.require_version = require_version
+'''
+
+
+@pytest.fixture
+def without(home, tmp_path):
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    (fake / "sitecustomize.py").write_text(TAKE_AWAY)
+    return lambda missing: install(home, PYTHONPATH=str(fake), MISSING=missing)
+
+
+@pytest.mark.parametrize("missing, named", [
+    ("python", "Python 3.11 or newer: Arch package python,"),
+    ("gi", "PyGObject: Arch package python-gobject,"),
+    ("Gtk", "GTK 4: Arch package gtk4,"),
+    ("Adw", "libadwaita: Arch package libadwaita,"),
+])
+def test_a_missing_dependency_is_named_and_nothing_is_installed(home, without, missing, named):
+    done = without(missing)
+
+    assert done.returncode != 0
+    assert named in done.stderr and "or your distro's equivalent" in done.stderr
+    assert files(home) == set()
+
+
+def test_gtk_and_libadwaita_missing_are_both_named(home, tmp_path):
+    fake = tmp_path / "fake"
+    fake.mkdir()
+    (fake / "sitecustomize.py").write_text(TAKE_AWAY.replace('missing in ("Gtk", "Adw")', "True")
+                                           .replace("namespace == missing", 'namespace in ("Gtk", "Adw")'))
+
+    done = install(home, PYTHONPATH=str(fake))
+
+    assert "gtk4" in done.stderr and "libadwaita" in done.stderr
+    assert files(home) == set()
+
+
+def test_no_python3_at_all_is_named_and_nothing_is_installed(home, tmp_path):
+    empty = tmp_path / "bin"
+    empty.mkdir()
+
+    done = install(home, path=str(empty))
+
+    assert done.returncode != 0
+    assert "Python 3.11 or newer" in done.stderr
+    assert files(home) == set()
