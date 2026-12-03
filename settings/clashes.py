@@ -106,11 +106,14 @@ def outside(live: list, own, files=(), unbound=()) -> dict:
     in a submap and catch-alls never clash. A reserved (dont_inhibit) bind
     is like any other.
 
-    `files`: the binds lua_import found (KeyBind). Each one that is still
-    live (its key isn't in `unbound`, the keys the loaded Settings file
-    unbinds) accounts for one live bind on its combo: a Bind target's is the
-    user's own for that target, not outside; any other is named with what it
-    runs and its file:line. hyprctl names the live binds left over.
+    `files`: the binds lua_import found (KeyBind). A Bind target's is the
+    user's own for that target, not outside; while it is live (its key isn't
+    in `unbound`, the keys the loaded Settings file unbinds) it accounts for
+    one live bind on its combo. Any other is outside, named with what it runs
+    and its file:line, even when the Settings file unbinds its key: it was
+    added after that Save, and the next Save must keep it (#100). It
+    accounts for one live bind if there is one. hyprctl names the live binds
+    left over.
     """
     by_combo = {}
     for entry in live:
@@ -124,7 +127,7 @@ def outside(live: list, own, files=(), unbound=()) -> dict:
     gone = {key_string(k) for k in unbound}
     named = {}
     for b in files:
-        if key_string(b.key) in gone:
+        if b.target is not None and key_string(b.key) in gone:
             continue
         if by_combo.get(b.combo):
             by_combo[b.combo].pop(0)

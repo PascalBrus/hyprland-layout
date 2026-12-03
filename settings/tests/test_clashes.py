@@ -198,6 +198,19 @@ def test_a_bind_in_the_files_the_saved_settings_file_unbinds_isnt_live():
     assert found == {"SUPER + J": [Other("exec_cmd")]}
 
 
+def test_a_bind_added_later_on_a_combo_the_settings_file_unbinds_is_still_outside():
+    # The user added an exec bind on the app's SUPER + J after the last Save,
+    # before the Settings file loads: its hl.unbind("SUPER + J") removed it,
+    # so only the app's own bind is live. It is still outside (#100): the next
+    # Save must keep the key, so both run, and the chip warns.
+    found = outside([live(64, "J", "HL.Dispatcher(focus)")], own=["SUPER + J"],
+                    files=[mine("SUPER + J", 'hl.dsp.exec_cmd("kitty")', "hyprland.lua:9")],
+                    unbound=["SUPER + J"])
+
+    assert found == {"SUPER + J": [Other('hl.dsp.exec_cmd("kitty")', "hyprland.lua:9", "SUPER + J")]}
+    assert kept(found) == (set(), {"SUPER + J"})
+
+
 # ── what Save can't override (#112) ──────────────────────────────────────
 
 WIDER = 'hl.dsp.layout("resize wider")'
