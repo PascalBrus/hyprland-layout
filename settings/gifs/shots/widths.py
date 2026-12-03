@@ -1,13 +1,14 @@
 """App GIF for left_width and right_width (a mirrored pair shares one): each
 zone's width follows the setting, and Master gets the rest. Loops: it ends
-where it starts."""
+where it starts. Shown with Centred Master off, as the caption says: with it
+on (the default) the two widths must be equal, so only one could change."""
 import timeline as tl
 from model import WS
 from timeline import Space, at_frac, caption, hold, open_win, retile, show_tags, shown_rect, spaces
 
 tl.show_keys = False
 tl.text_scale = 1.7
-ws = WS()
+ws = WS(centre_master=False)
 sp = spaces["1"] = Space("1", ws)
 sp.visible = True
 for i in (1, 2, 3, 4):
@@ -33,7 +34,7 @@ show_tags(width_tags)
 
 
 def setting(label, code, left, right):
-    caption(label, "", code)
+    caption(label, "", code + OFF)
     hold(0.4)
     ws.lw0, ws.rw0 = left, right
     ws.reset()
@@ -41,7 +42,8 @@ def setting(label, code, left, right):
     hold(1.0)
 
 
-caption("Left width", "", "left_width = 0.25")
+OFF = ", centre_master = false"
+caption("Left width", "", "left_width = 0.25" + OFF)
 hold(0.8)
 setting("Left width", "left_width = 0.15", 0.15, 0.25)
 setting("Left width", "left_width = 0.25", 0.25, 0.25)
