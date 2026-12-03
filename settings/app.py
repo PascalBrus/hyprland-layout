@@ -664,12 +664,18 @@ class Window(Adw.ApplicationWindow):
         self.warning_count.set_label(f"{count} warning{'' if count == 1 else 's'}")
         self.warning_count.set_visible(bool(count))
         setting = self.selected
-        if not isinstance(setting, catalogue.Setting) or getattr(self, "global_warnings", None) is None:
+        if not isinstance(setting, catalogue.Setting) or getattr(self, "control_warnings", None) is None:
             return
-        # A workspace's own warnings go on its row. A global-only setting has
-        # no rows, so it shows them under its control.
-        self._fill_warnings(self.global_warnings, setting, [
-            w for w in found if setting.name in w.settings and (w.scope is None or not setting.per_workspace)])
+        # A warning goes on the control of the scope it belongs to: the global
+        # control, or under a monitor its Monitor override's, or a workspace's
+        # row. A global-only setting has no rows, so it shows them under its control.
+        monitor = self.viewing.monitor
+        if monitor is None:
+            here = [w for w in found if w.scope is None or not setting.per_workspace]
+        else:
+            here = [w for w in found if w.scope == (monitor, None)
+                    or not setting.per_workspace and w.scope is not None and w.scope[0] == monitor]
+        self._fill_warnings(self.control_warnings, setting, [w for w in here if setting.name in w.settings])
         for scope, (row, box) in self.workspace_warnings.items():
             mine = [w for w in found if w.scope == scope and setting.name in w.settings]
             self._fill_warnings(box, setting, mine)
@@ -692,7 +698,8 @@ class Window(Adw.ApplicationWindow):
         top = Gtk.Box(spacing=8)
         top.append(Gtk.Image(icon_name="dialog-warning-symbolic", css_classes=["warning-badge"],
                              valign=Gtk.Align.START))
-        top.append(Gtk.Label(label=resolve.describe(w, labels), xalign=0, wrap=True, hexpand=True))
+        names = {c.monitor: c.short for c in self.monitor_choices if c.monitor is not None}
+        top.append(Gtk.Label(label=resolve.describe(w, labels, names), xalign=0, wrap=True, hexpand=True))
         card.append(top)
         actions = Gtk.Box(spacing=6)
         for other in w.settings:
@@ -727,7 +734,7 @@ class Window(Adw.ApplicationWindow):
             self.stop_recording()  # its button is about to go
         self.workspace_widgets = {}
         self.monitor_back = None
-        self.global_warnings = None
+        self.control_warnings = None
         self.workspace_warnings = {}  # Scope -> (its warning row, the box in it)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_start=18, margin_end=18,
                       margin_top=18, margin_bottom=18)
@@ -744,16 +751,16 @@ class Window(Adw.ApplicationWindow):
             if entry.name in self.also_set:
                 box.append(Gtk.Label(label=f"Also set in {self.also_set[entry.name]}, overridden by Save", xalign=0,
                                      wrap=True, selectable=True, css_classes=["dim-label"]))
-            if self.viewing.monitor is not None:
-                box.append(self._monitor_setting_group(entry))
+            under_monitor = self.viewing.monitor is not None
+            box.append(self._monitor_setting_group(entry) if under_monitor else self._setting_group(entry))
+            self.control_warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                                            css_classes=["card"], visible=False)
+            box.append(self.control_warnings)
+            if under_monitor:
                 if entry.per_workspace:
                     box.append(self._workspace_group(entry))
                     box.get_last_child().set_sensitive(not lacks)
             else:
-                box.append(self._setting_group(entry))
-                self.global_warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
-                                               css_classes=["card"], visible=False)
-                box.append(self.global_warnings)
                 if entry.per_workspace:
                     box.append(self._workspace_group(entry))
                     box.get_last_child().set_sensitive(not lacks)  # its rows' buttons and Add a workspace too
