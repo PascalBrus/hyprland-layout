@@ -427,6 +427,14 @@ def test_a_workspace_rule_that_isnt_a_whole_monitor_selector_reads_back_as_a_wor
     assert read_overrides(CAT, write(CAT, {}, overrides)) == overrides
 
 
+@pytest.mark.parametrize("workspace", ["m[desc:X] r[3-3]", "m[desc:X]]", "r[3-3] m[desc:X]]"])
+def test_a_description_ends_at_the_first_bracket(workspace):
+    """Saved before the app refused them: a Workspace override, not a monitor with a broken description."""
+    overrides = {(None, workspace): {"left_rows": 1}}
+
+    assert read_overrides(CAT, write(CAT, {}, overrides)) == overrides
+
+
 # ---- binds ----
 
 FOCUS_LEFT = 'hl.dsp.focus({ direction = "left" })'

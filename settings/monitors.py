@@ -5,7 +5,7 @@
         c.monitor, c.label, c.short, c.why_not   # model's monitors Hyprland doesn't know ("not connected")
     description = typed(text)       # Add a monitor…: ValueError with the reason (blank, a ])
     s = shown(model, setting, c.monitor)   # s.text, s.source (INHERITED, EVERY_MONITOR, None), s.editable
-    names = overridden(model, c.monitor)   # the settings its Monitor override sets
+    names = overridden(model, c.monitor)   # the settings its Monitor (workspace) overrides set
     BINDS_EVERY_MONITOR                    # what a dispatcher's inspector says under a monitor
 
 A monitor is kept by its description, which the Settings file writes as
@@ -120,7 +120,8 @@ def shown(model: Model, setting: Setting, monitor: str | None) -> Shown:
 
 
 def overridden(model: Model, monitor: str | None) -> set[str]:
-    """The settings `monitor`'s Monitor override sets, which the list marks; none under All monitors."""
+    """The settings set on `monitor`, by its Monitor override or one of its Monitor workspace
+    overrides, which the list marks; none under All monitors."""
     if monitor is None:
         return set()
-    return set(model.overrides().get((monitor, None), {}))
+    return {name for (m, _workspace), opts in model.overrides().items() if m == monitor for name in opts}

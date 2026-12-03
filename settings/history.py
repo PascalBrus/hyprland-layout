@@ -21,6 +21,7 @@ from pathlib import Path
 import settings_file
 from catalogue import Catalogue
 from model import Model, text_of
+from scope import MONITOR, WORKSPACE, Scope
 
 KEEP = 10
 SHOWN = 3  # changes named in a summary; the rest are counted
@@ -123,9 +124,9 @@ def changes(cat: Catalogue, before: str, after: str) -> str:
 def _where(scope) -> str:
     """The scope as a change names it: "workspace 2", "monitor BOE 0x0BCA",
     "workspace 2 on monitor BOE 0x0BCA"."""
-    monitor, workspace = scope
-    if monitor is None:
-        return f"workspace {workspace}"
-    if workspace is None:
-        return f"monitor {monitor}"
-    return f"workspace {workspace} on monitor {monitor}"
+    scope = Scope(*scope)
+    if scope.kind == WORKSPACE:
+        return f"workspace {scope.workspace}"
+    if scope.kind == MONITOR:
+        return f"monitor {scope.monitor}"
+    return f"workspace {scope.workspace} on monitor {scope.monitor}"
