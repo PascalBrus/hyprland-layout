@@ -1,0 +1,189 @@
+"""The Save flow with a faked hypr: what Save says, and when (#98)."""
+
+from saving import Saving
+
+
+class FakeHypr:
+    """Hyprland as the Save flow asks it: running, autoreload, configerrors."""
+
+    def __init__(self, path, running=True, autoreload=True, errors=()):
+        self.path = path
+        self.up = running
+        self.reloads = autoreload
+        self.errors = list(errors)
+        self.read_while = []  # the Settings file's text at each configerrors read
+
+    def running(self):
+        return self.up
+
+    def autoreload(self):
+        return self.reloads
+
+    def config_errors(self):
+        self.read_while.append(self.path.read_text() if self.path.exists() else None)
+        return list(self.errors)
+
+
+def test_saved_once_hyprland_reloads(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    path.write_text("old\n")
+    hypr = FakeHypr(path)
+    flow = Saving(hypr)
+
+    assert flow.save(path, "new\n") is None  # nothing to say before the reload
+    assert path.read_text() == "new\n"
+    assert flow.waiting == "reload"
+    assert flow.reloaded() == "Saved"
+    assert flow.waiting is None
+    assert hypr.read_while[-2:] == ["old\n", "new\n"]  # the errors before Save were read before writing
+
+
+MINE = "/home/me/.config/hypr/hyprland.lua:22: unknown config key 'general.nonsense'"
+MY_BINDS = 'require("binds"): .../me/.config/hypr/binds.lua:3: attempt to call a nil value'
+
+
+def test_errors_the_reload_brought_are_sorted_and_saved_isnt_said(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    hypr = FakeHypr(path, errors=[MINE])
+    flow = Saving(hypr)
+
+    flow.save(path, "new\n")
+    bad = f"{path}:2: unknown config key 'plugin.threecol.bogus'"
+    hypr.errors = [MINE, bad, MY_BINDS]
+
+    assert flow.reloaded() is None  # the banners say it
+    assert flow.found.settings_file == (bad,)
+    assert flow.found.lines == (2,)
+    assert flow.found.elsewhere == (MY_BINDS,)
+    assert flow.found.old == (MINE,)
+    assert flow.errors == [MINE, bad, MY_BINDS]  # for the menu item
+
+
+def test_no_reload_in_time(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    flow = Saving(FakeHypr(path))
+
+    flow.save(path, "new\n")
+
+    assert flow.timed_out() == "Saved, but Hyprland didn't confirm a reload"
+    assert flow.timed_out() is None  # once
+
+
+def test_a_reload_after_the_timeout_still_sorts_the_errors_without_a_toast(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    hypr = FakeHypr(path)
+    flow = Saving(hypr)
+    flow.save(path, "new\n")
+    flow.timed_out()
+    hypr.errors = [MY_BINDS]
+
+    assert flow.reloaded() is None
+    assert flow.found.elsewhere == (MY_BINDS,)
+    assert flow.waiting is None
+
+
+def test_a_timeout_left_from_an_earlier_save_is_ignored_once_reloaded(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    flow = Saving(FakeHypr(path))
+    flow.save(path, "new\n")
+    flow.reloaded()
+
+    assert flow.timed_out() is None
+
+
+def test_autoreload_off_waits_for_any_reload_with_no_timeout(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    hypr = FakeHypr(path, autoreload=False, errors=[MINE])
+    flow = Saving(hypr)
+
+    assert flow.save(path, "one\n") == "Saved, not applied yet"
+    assert flow.unapplied
+    assert flow.waiting == "apply"
+    hypr.errors = [MINE, MY_BINDS]  # from an edit of the user's between the Saves
+    assert flow.save(path, "two\n") == "Saved, not applied yet"
+    assert flow.timed_out() is None
+    assert flow.unapplied
+
+    assert flow.reloaded() is None  # hyprctl reload, by the user
+    assert not flow.unapplied
+    assert flow.found.elsewhere == (MY_BINDS,)  # sorted against the list read at the first Save
+    assert flow.found.old == (MINE,)
+
+
+def test_autoreload_off_and_clean_turns_to_saved(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    flow = Saving(FakeHypr(path, autoreload=False))
+    flow.save(path, "one\n")
+
+    assert flow.reloaded() == "Saved"
+
+
+def test_autoreload_is_read_at_start_and_after_each_reload(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    hypr = FakeHypr(path, autoreload=False)
+    flow = Saving(hypr)
+    hypr.reloads = True  # the user's config turned it on; nothing has reloaded yet
+
+    assert flow.save(path, "one\n") == "Saved, not applied yet"
+    flow.reloaded()
+    assert flow.save(path, "two\n") is None
+    assert flow.waiting == "reload"
+
+
+def test_a_reload_no_save_waits_for_updates_only_the_error_list(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    hypr = FakeHypr(path)
+    flow = Saving(hypr)
+    hypr.errors = [MINE]
+
+    assert flow.reloaded() is None
+    assert flow.errors == [MINE]
+    assert flow.found.old == ()
+
+
+def test_hyprland_not_running_only_writes(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    hypr = FakeHypr(path, running=False)
+    flow = Saving(hypr)
+
+    assert flow.save(path, "new\n") == "Saved. Takes effect the next time Hyprland starts"
+    assert path.read_text() == "new\n"
+    assert flow.waiting is None
+    assert not flow.unapplied
+
+
+def test_written_in_place(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    path.write_text("a much longer old file\n")
+    inode = path.stat().st_ino
+
+    Saving(FakeHypr(path)).save(path, "new\n")
+
+    assert path.stat().st_ino == inode
+    assert path.read_text() == "new\n"
+
+
+def test_restore_previous_save_puts_the_earlier_file_back_and_waits_again(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    path.write_text("good\n")
+    hypr = FakeHypr(path)
+    flow = Saving(hypr)
+    flow.save(path, "bad\n")
+    hypr.errors = [f"{path}:1: unknown config key 'plugin.threecol.bad'"]
+    flow.reloaded()
+
+    assert flow.previous == "good\n"
+    assert flow.restore() is None
+    assert path.read_text() == "good\n"
+    assert flow.waiting == "reload"
+    hypr.errors = []
+    assert flow.reloaded() == "Saved"
+    assert flow.found.settings_file == ()
+
+
+def test_nothing_to_restore_after_the_first_save(tmp_path):
+    path = tmp_path / "threecol-settings.lua"
+    flow = Saving(FakeHypr(path))
+    flow.save(path, "first\n")
+
+    assert flow.previous is None

@@ -11,11 +11,13 @@
 
     hypr.events_socket()         # socket2, whose lines the app reads
     hypr.reloaded(line)          # one says Hyprland reloaded its config
+    hypr.autoreload()            # misc.disable_autoreload is off
+    hypr.config_errors()         # hyprctl -j configerrors, its "" left out
 
-Each call does nothing outside a Hyprland session or without hyprctl. More
-calls (configerrors) come with later tickets, behind an interface tests can
-fake (#103): lua_import.import_config takes anything with running() and
-option(), such as this module.
+Each call does nothing outside a Hyprland session or without hyprctl. Tests
+fake this interface (#103): lua_import.import_config takes anything with
+running() and option(), and saving.Saving anything with running(),
+autoreload() and config_errors(), such as this module.
 """
 
 import json
@@ -24,6 +26,7 @@ import shutil
 import subprocess
 
 import clashes
+import errors
 
 
 def focus_window(pid: int) -> None:
@@ -120,6 +123,16 @@ def option_value(reply):
             value = reply[kind]
             return "unlimited" if kind == "int" and value == UNLIMITED_SETTING else value
     return None
+
+
+def autoreload() -> bool:
+    """Whether Hyprland reloads by itself when a config file changes: misc.disable_autoreload off, or unknown."""
+    return option_value(_json("getoption", "misc:disable_autoreload")) is not True
+
+
+def config_errors() -> list[str]:
+    """`hyprctl -j configerrors`, without its "" entries: the error overlay's list. Never `hyprctl eval`, which wipes it."""
+    return errors.listed(_json("configerrors"))
 
 
 def package_path() -> str | None:
