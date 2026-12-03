@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from config_locate import config_path, hyprland_config, locate, settings_path
+from config_locate import config_folder, config_path, hyprland_config, locate, settings_path
 
 
 def lua_file(path: Path) -> Path:
@@ -198,3 +198,16 @@ def test_the_config_is_the_given_hyprland_lua_else_the_one_in_the_config_folder(
     assert config_path("/etc/nest/hyprland.lua", {}) == Path("/etc/nest/hyprland.lua")
     assert config_path(None, {"XDG_CONFIG_HOME": "/x/cfg"}) == Path("/x/cfg/hypr/hyprland.lua")
     assert config_path(None, {"HOME": "/home/u"}) == Path("/home/u/.config/hypr/hyprland.lua")
+
+
+# ── hyprctl repl 'package.path' confirms the folder ─────────────────────────
+
+def test_the_config_folder_is_the_first_in_hyprlands_package_path():
+    path = "/home/u/.config/hypr/?.lua;/home/u/.config/hypr/?/init.lua;/usr/share/lua/5.5/?.lua;./?.lua"
+
+    assert config_folder(path) == Path("/home/u/.config/hypr")
+
+
+def test_no_answer_confirms_nothing():
+    assert config_folder(None) is None
+    assert config_folder("") is None

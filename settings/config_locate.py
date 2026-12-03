@@ -307,6 +307,17 @@ def locate(config: str | None, environ, proc=Path("/proc"), etc_xdg=Path("/etc/x
     return Located(entry, how)
 
 
+def config_folder(package_path: str | None) -> Path | None:
+    """hyprland.lua's folder, as `hyprctl repl 'package.path'` gives it; None without an answer.
+
+    Hyprland puts <folder>/?.lua first in package.path (ConfigManager.cpp).
+    """
+    first = (package_path or "").strip().split(";", 1)[0]
+    if not first.endswith("/?.lua"):
+        return None
+    return Path(first[:-len("/?.lua")])
+
+
 def instances(environ, proc=Path("/proc")) -> dict[str, int]:
     """The running Hyprland instances: signature -> pid, from each one's hyprland.lock.
 

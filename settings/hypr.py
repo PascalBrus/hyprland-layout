@@ -7,6 +7,7 @@
 
     hypr.running()               # a Hyprland session hyprctl can reach
     hypr.option("left_rows")     # plugin:threecol:left_rows's live value, or None
+    hypr.package_path()          # Lua's package.path: confirms hyprland.lua's folder
 
     hypr.events_socket()         # socket2, whose lines the app reads
     hypr.reloaded(line)          # one says Hyprland reloaded its config
@@ -119,6 +120,11 @@ def option_value(reply):
             value = reply[kind]
             return "unlimited" if kind == "int" and value == UNLIMITED_SETTING else value
     return None
+
+
+def package_path() -> str | None:
+    """Lua's package.path in Hyprland's config state, whose first folder is hyprland.lua's."""
+    return _run("repl", "package.path")
 
 
 def binds() -> list:
