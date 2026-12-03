@@ -18,10 +18,10 @@ consent dialog, which is the app's.
 
 import os
 import re
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
+import history
 from settings_file import HEADER
 
 NAME = "threecol-settings.lua"
@@ -257,7 +257,7 @@ def _call(module: str) -> re.Pattern:
 
 def _backup(target: Path, text: str, state: Path) -> Path:
     state.mkdir(parents=True, exist_ok=True)
-    stamp = time.strftime("%Y%m%d-%H%M%S")
+    stamp = history.stamp()
     backup = state / f"{target.name}.{stamp}"
     n = 1
     while backup.exists():

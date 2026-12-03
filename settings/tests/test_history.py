@@ -4,7 +4,7 @@ each listed with what the Save after it changed."""
 import time
 
 from catalogue import load
-from history import KEEP, History, changes, parsed
+from history import KEEP, History, changes, parsed, shown, stamp_of
 from keys import Bind
 from model import Model
 import settings_file
@@ -115,3 +115,10 @@ def test_each_kept_version_says_what_the_save_after_it_changed(tmp_path):
         ("20261203-100002", "Left width 0.35 → 0.4"),
         ("20261203-100001", "Left width 0.3 → 0.35"),
     ]
+
+
+def test_a_history_or_backup_name_gives_its_time_back():
+    assert stamp_of("20261203-100005-2") == "20261203-100005"
+    assert stamp_of("hyprland.lua.20261203-100005") == "20261203-100005"
+    assert stamp_of("hyprland.lua") is None
+    assert shown("20261203-100005") == "3 Dec 2026, 10:00:05"

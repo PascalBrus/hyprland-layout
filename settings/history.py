@@ -7,6 +7,9 @@ copies stay.
     history.versions()          # [Version], newest first
     history.saves(cat, now)     # [(Version, what the Save after it changed)]
     changes(cat, before, after) # "Left width 0.3 → 0.25, Focus left keys"
+    stamp()                     # "20261203-100005": history and backup names end in one
+    stamp_of(path.name)         # that stamp back, or None
+    shown(stamp)                # "3 Dec 2026, 10:00:05"
     model.take(*parsed(cat, text))  # a version back as unsaved changes
 """
 
@@ -22,7 +25,26 @@ from model import Model, text_of
 KEEP = 10
 SHOWN = 3  # changes named in a summary; the rest are counted
 
-_NAME = re.compile(r"(\d{8}-\d{6})(?:-(\d+))?$")
+FORMAT = "%Y%m%d-%H%M%S"
+_STAMP = re.compile(r"(\d{8}-\d{6})(?:-(\d+))?$")  # a name's end: the stamp, and -n after a second's first
+
+
+def stamp(now: time.struct_time | None = None) -> str:
+    return time.strftime(FORMAT, now or time.localtime())
+
+
+def stamp_of(name: str) -> str | None:
+    """The stamp a history or backup name ends in; None if it ends in none."""
+    m = _STAMP.search(name)
+    return m[1] if m else None
+
+
+def shown(stamp: str) -> str:
+    """A stamp as "3 Dec 2026, 10:00:05"; as it is when it isn't one."""
+    try:
+        return time.strftime("%-d %b %Y, %H:%M:%S", time.strptime(stamp, FORMAT))
+    except ValueError:
+        return stamp
 
 
 @dataclass(frozen=True)
@@ -39,10 +61,10 @@ class History:
     def keep(self, text: str, now: time.struct_time | None = None) -> Path:
         """Copy `text` in, then drop all but the newest KEEP copies."""
         self.folder.mkdir(parents=True, exist_ok=True)
-        stamp = time.strftime("%Y%m%d-%H%M%S", now or time.localtime())
+        at = stamp(now)
         # After the newest copy of that second, never a name rotation freed.
-        taken = [n for when, n, _p in self._found() if when == stamp]
-        path = self.folder / (f"{stamp}-{max(taken) + 1}" if taken else stamp)
+        taken = [n for when, n, _p in self._found() if when == at]
+        path = self.folder / (f"{at}-{max(taken) + 1}" if taken else at)
         path.write_text(text)
         for old in self._paths()[KEEP:]:
             old.unlink()
@@ -52,7 +74,7 @@ class History:
         out = []
         for path in self._paths():
             try:
-                out.append(Version(path, _NAME.match(path.name)[1], path.read_text()))
+                out.append(Version(path, stamp_of(path.name), path.read_text()))
             except (OSError, UnicodeDecodeError):
                 continue
         return out
@@ -69,7 +91,7 @@ class History:
 
     def _found(self) -> list[tuple[str, int, Path]]:
         try:
-            return [(m[1], int(m[2] or 0), p) for p in self.folder.iterdir() if (m := _NAME.match(p.name))]
+            return [(m[1], int(m[2] or 0), p) for p in self.folder.iterdir() if (m := _STAMP.fullmatch(p.name))]
         except OSError:
             return []
 

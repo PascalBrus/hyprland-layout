@@ -11,7 +11,6 @@ running it.
 import argparse
 import os
 import sys
-import time
 from pathlib import Path
 
 import gi
@@ -1368,7 +1367,7 @@ class Window(Adw.ApplicationWindow):
                         " unsaved changes; Save writes it." if saves else "No earlier saves yet.")
         dialog = Adw.Dialog(content_width=720, content_height=480)
         for version, said in saves:
-            row = Adw.ActionRow(title=f"Before the Save of {_when(version.when)}", subtitle=said,
+            row = Adw.ActionRow(title=f"Before the Save of {history.shown(version.when)}", subtitle=said,
                                 use_markup=False)
             button = Gtk.Button(label="Restore", valign=Gtk.Align.CENTER, action_name="win.restore-version-at",
                                 action_target=GLib.Variant.new_string(str(version.path)))
@@ -1389,7 +1388,7 @@ class Window(Adw.ApplicationWindow):
         except (OSError, UnicodeDecodeError) as e:
             self.toasts.add_toast(Adw.Toast(title=f"Couldn't read it: {getattr(e, 'strerror', None) or e}"))
             return
-        self.take_unsaved(text, f"The version from before the Save of {_when(path.name[:15])} is back as"
+        self.take_unsaved(text, f"The version from before the Save of {history.shown(history.stamp_of(path.name) or path.name)} is back as"
                                 " unsaved changes")
 
     def _outside_bar(self):
@@ -1742,14 +1741,6 @@ def main(argv=None):
     if args.uninstall:
         return uninstall(os.environ, args.config)
     return App(config_locate.locate(args.config, os.environ), args.select).run([sys.argv[0]])
-
-
-def _when(stamp: str) -> str:
-    """A history name's YYYYmmdd-HHMMSS as "3 Dec 2026, 10:00:05"."""
-    try:
-        return time.strftime("%-d %b %Y, %H:%M:%S", time.strptime(stamp, "%Y%m%d-%H%M%S"))
-    except ValueError:
-        return stamp
 
 
 def _confirmed(entry: Path, how: str) -> str:
