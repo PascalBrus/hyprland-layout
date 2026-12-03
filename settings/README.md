@@ -56,7 +56,7 @@ The app finds the `hyprland.lua` your running Hyprland uses, as Hyprland does: `
 
 On your first Save, the app writes the Settings file next to `hyprland.lua` and then asks before it adds the line. **Add it for me** appends the line, after a backup in `~/.local/state/threecol-settings/`. **Copy line** copies it, for you to add by hand. If `hyprland.lua` can't be written, for example on NixOS, only **Copy line** is offered. The app never edits your own files in any other way.
 
-Keep the line last. If something after it sets a threecol setting or bind, that wins over the app, and the app names it with its `file:line`. If the line goes missing, a banner offers to add it again. **Move Settings file…** in the menu moves the file to another place under the folder of `hyprland.lua`, and rewrites the line with your consent.
+Keep the line last. If something after it sets a threecol setting or bind, that wins over the app, and the app names it with its `file:line`. If the line goes missing, a banner offers to add it again. **Move Settings file…** in the menu moves the file to another place under the folder of `hyprland.lua`, and rewrites the line with your consent. With **Copy line** it writes the file in the new place too, and keeps the old one, which the line still loads, until you change the line.
 
 ## Using the app
 
