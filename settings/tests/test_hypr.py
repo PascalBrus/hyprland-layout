@@ -116,3 +116,22 @@ def test_outside_hyprland_nothing_is_reserved_or_blocked():
     grab = KeyGrab.from_hyprctl(None, None, None)
 
     assert grab.reserved == [] and grab.blocked is None
+
+
+# ── events ───────────────────────────────────────────────────────────────
+
+from hypr import events_socket, reloaded  # noqa: E402
+
+
+def test_the_events_socket_is_the_instances_socket2():
+    env = {"XDG_RUNTIME_DIR": "/run/user/1000", "HYPRLAND_INSTANCE_SIGNATURE": "abc_123"}
+
+    assert events_socket(env) == "/run/user/1000/hypr/abc_123/.socket2.sock"
+    assert events_socket({"XDG_RUNTIME_DIR": "/run/user/1000"}) is None
+
+
+def test_a_config_reload_is_the_configreloaded_event():
+    assert reloaded("configreloaded>>")
+    assert reloaded("configreloaded>>\n")
+    assert not reloaded("workspace>>2")
+    assert not reloaded("configreloadedx>>")
