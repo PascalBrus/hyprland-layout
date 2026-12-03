@@ -323,3 +323,15 @@ Also rerun, all PASS: `live98.py` 2/2, `live114.py` 5/5, `live113.py` 7/7, `live
 | `live120.py gone_offer_and_uninstall` | The installed app, threecol unloaded, a `hyprpm` that lists nothing: the banner says threecol "looks removed" with **Uninstall the app…**; listed again, **Check again** brings back the load step, and back again. **Uninstall** empties the HOME; the next dialog's **Remove it for me** takes out the marker and the `require`, the Settings file stays, the banner says the app is uninstalled, and a reload gives no config errors | PASS |
 | `live120.py installed_app_with_threecol_listed` | threecol unloaded but listed by `hyprpm`: the load-step banner with **Check again**, no offer | PASS |
 | `live120.py uninstall_command` | `threecol-settings --uninstall` in the nested instance: prints that the Settings file stays and the `require` to remove, empties the HOME, shows the consent dialog; its **Remove it for me** (`app.consent`) takes the line out, the Settings file stays, the command ends | PASS |
+
+## Review fixes for #103's second half (2026-12-03)
+
+- Hyprland 0.57.2, nested instance on the outer workspace 9. The app from branch `fix/review-103-rest` (on `settings-app-103-rest`), each file with `all`, `live116.py` with the build at `163eee8` in `LIVE116_OLD_SO`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `live113.py move_with_copy_line_writes_the_new_file` | New (review S1): **Copy line** on a move to `app/threecol.lua` writes the moved file with the same text, leaves `hyprland.lua` and the old file (its `require` still loads it), no config errors; the app uses the new path and shows the missing-line banner | PASS |
+| `live114.py settings_file_errors_and_restore` | Now also (review S4): the Save that errors says "Saved, but Hyprland lists errors in the Settings file", with **Undo Save** | PASS |
+| `live120.py no_offer_with_hyprland_down` | New (review S3): the installed app started with no Hyprland to reach, a `hyprpm` that lists nothing: the Hyprland-down banner, no plugin-gone offer | PASS |
+
+Also rerun, all PASS: `live113.py` 8/8, `live114.py` 5/5, `live115.py` 7/7, `live116.py` 5/5, `live120.py` 5/5, `live98.py` 2/2.
