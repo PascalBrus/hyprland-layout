@@ -757,16 +757,11 @@ class Window(Adw.ApplicationWindow):
             self.control_warnings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                                             css_classes=["card"], visible=False)
             box.append(self.control_warnings)
-            if under_monitor:
-                if entry.per_workspace:
-                    box.append(self._workspace_group(entry))
-                    box.get_last_child().set_sensitive(not lacks)
-            else:
-                if entry.per_workspace:
-                    box.append(self._workspace_group(entry))
-                    box.get_last_child().set_sensitive(not lacks)  # its rows' buttons and Add a workspace too
-                else:
-                    box.append(Gtk.Label(label=scope_note(entry), xalign=0, wrap=True, css_classes=["dim-label"]))
+            if entry.per_workspace:
+                box.append(self._workspace_group(entry))
+                box.get_last_child().set_sensitive(not lacks)  # its rows' buttons and Add a workspace too
+            elif not under_monitor:  # under a monitor, the control's subtitle says it already
+                box.append(Gtk.Label(label=scope_note(entry), xalign=0, wrap=True, css_classes=["dim-label"]))
             if dispatchers := catalogue.switched(self.cat, entry.name):
                 box.append(self._dispatchers_group(dispatchers))
         else:
