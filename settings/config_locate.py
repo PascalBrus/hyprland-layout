@@ -8,6 +8,7 @@
     why = cant_edit(entry)                  # None, or why only Copy line is offered
     add_require(entry, path, state_dir(os.environ))           # after the user's consent
     move_settings(entry, path, new, req, state_dir(os.environ))  # likewise
+    remove_require(req, state_dir(os.environ))  # on uninstall, likewise
 
 locate follows Hyprland 0.57.2's own choice of config (hyprland_config); a
 require counts by module name, ~ or absolute path (require_files). Edits to
@@ -213,14 +214,42 @@ def rewrite_require(require: Require, line: str, state: Path) -> Path:
     target = Path(require.file).resolve()
     text = target.read_text()
     lines = text.splitlines(keepends=True)
-    call = re.compile(r"""require\s*(\(\s*)?(["'])""" + re.escape(require.module) + r"""\2(?(1)\s*\))""")
-    new, n = call.subn(lambda _: line, lines[require.line - 1], count=1)
+    new, n = _call(require.module).subn(lambda _: line, lines[require.line - 1], count=1)
     if not n:
         raise ValueError(f"the require on {require.where} isn't written as require(\"…\")")
     lines[require.line - 1] = new
     backup = _backup(target, text, state)
     _write_in_place(target, "".join(lines))
     return backup
+
+
+def remove_require(require: Require, state: Path) -> Path:
+    """Drop the require's line, and the marker above it, in place after a backup; returns the backup.
+
+    The blank line add_require put before the marker goes too, so the file
+    is as it was. ValueError when the line holds more than the call (and a
+    comment): removing it would break that code.
+    """
+    target = Path(require.file).resolve()
+    text = target.read_text()
+    lines = text.splitlines(keepends=True)
+    i = require.line - 1
+    rest = _call(require.module).sub("", lines[i], count=1)
+    if rest == lines[i] or not re.fullmatch(r"\s*;?\s*(--.*)?\s*", rest):
+        raise ValueError(f"the require on {require.where} shares its line with other code; remove it by hand")
+    start = i
+    if start > 0 and lines[start - 1].strip() == MARKER:
+        start -= 1
+        if start > 0 and not lines[start - 1].strip() and i == len(lines) - 1:
+            start -= 1
+    backup = _backup(target, text, state)
+    _write_in_place(target, "".join(lines[:start] + lines[i + 1:]))
+    return backup
+
+
+def _call(module: str) -> re.Pattern:
+    """require("module"), require 'module' and the like."""
+    return re.compile(r"""require\s*(\(\s*)?(["'])""" + re.escape(module) + r"""\2(?(1)\s*\))""")
 
 
 def _backup(target: Path, text: str, state: Path) -> Path:

@@ -5,7 +5,7 @@ import os
 import pytest
 
 from catalogue import load
-from config_locate import MARKER, add_require, cant_edit, find_require, move_settings, require_line
+from config_locate import MARKER, add_require, cant_edit, find_require, move_settings, remove_require, require_line
 from lua_import import read
 
 
@@ -109,3 +109,40 @@ def test_moving_without_a_require_moves_only_the_file(hypr, tmp_path):
     assert move_settings(hypr, old, new, None, tmp_path / "state") is None
     assert new.read_text() == "-- the settings\n"
     assert hypr.read_text() == "hl.config({ general = { gaps_in = 3 } })\n"
+
+
+# ---- removing it, on uninstall (#120) ----
+
+def require_of(hypr):
+    settings = hypr.parent / "threecol-settings.lua"
+    settings.write_text("-- the settings\n")
+    return find_require(read(load(), hypr, skip=settings), settings)
+
+
+def test_removing_the_line_the_app_added_gives_back_the_file_as_it_was(hypr, tmp_path):
+    before = hypr.read_text()
+    add_require(hypr, hypr.parent / "threecol-settings.lua", tmp_path / "state")
+    inode = hypr.stat().st_ino
+
+    backup = remove_require(require_of(hypr), tmp_path / "state")
+
+    assert hypr.read_text() == before
+    assert hypr.stat().st_ino == inode
+    assert backup.read_text() == f'{before}\n{MARKER}\nrequire("threecol-settings")\n'
+    assert (hypr.parent / "threecol-settings.lua").read_text() == "-- the settings\n"  # the Settings file stays
+
+
+def test_removing_a_hand_written_line_keeps_the_lines_around_it(hypr, tmp_path):
+    hypr.write_text("hl.config({})\nrequire 'threecol-settings'\nhl.bind('SUPER + Q', hl.dsp.exit())\n")
+
+    remove_require(require_of(hypr), tmp_path / "state")
+
+    assert hypr.read_text() == "hl.config({})\nhl.bind('SUPER + Q', hl.dsp.exit())\n"
+
+
+def test_a_require_that_shares_its_line_with_other_code_isnt_removed(hypr, tmp_path):
+    hypr.write_text("local s = require('threecol-settings') s.go()\n")
+
+    with pytest.raises(ValueError):
+        remove_require(require_of(hypr), tmp_path / "state")
+    assert hypr.read_text() == "local s = require('threecol-settings') s.go()\n"
