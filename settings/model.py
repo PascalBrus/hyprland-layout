@@ -5,6 +5,7 @@ overrides, the combos per Bind target, and what is unsaved.
     m.set("left_width", 0.3)   # ValueError if the setting can't take it
     m.dirty, m.changed(), m.changed_groups()
     m.revert("left_width")     # the global value back to the saved one
+    m.discard()                # everything back to the saved file
     m.mark_saved()             # after Save wrote m.values(), m.overrides() and m.binds()
     m.take(values, overrides, binds, unbind)  # start again from an import, as unsaved changes
 
@@ -87,6 +88,13 @@ class Model:
         self._overrides = {
             ws: {name: _normal(self._settings[name], v) for name, v in opts.items()}
             for ws, opts in overrides.items() if opts}
+
+    def discard(self) -> None:
+        """Discard changes: values, overrides, combos and unbinds as the Settings file has them."""
+        self._values = dict(self._saved)
+        self._overrides = {ws: dict(opts) for ws, opts in self._saved_overrides.items()}
+        self._combos = dict(self._saved_combos)
+        self._unbind = self._saved_unbind
 
     def mark_saved(self) -> None:
         self._saved = dict(self._values)
