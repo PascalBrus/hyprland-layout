@@ -7,10 +7,12 @@ Settings file writes.
     Bind("SUPER + H", {"repeating": True})  # a combo with its bind options
 
 parse raises ComboError, whose message the app shows, for a combo hl.bind
-would refuse or misread. hl.unbind matches its key string case-sensitively
-against what hl.bind was given, so every combo is written one way: each
-modifier by one name in one order, then the key by its xkb keysym name
-(single letters upper case, as in examples/binds.lua).
+would refuse or misread. hl.unbind matches its key string against what
+hl.bind was given ignoring case and spaces, but not the modifier names (MOD4
+isn't SUPER) or their order (key_string; checked live on 0.57.2), so every
+combo is written one way: each modifier by one name in one order, then the
+key by its xkb keysym name (single letters upper case, as in
+examples/binds.lua).
 """
 
 import ctypes
