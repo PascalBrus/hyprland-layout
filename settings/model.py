@@ -275,7 +275,8 @@ def _check(scope: Scope) -> None:
         # Written as r[N-N] m[desc:…]: Hyprland can't combine name: with m[...].
         if not re.fullmatch(r"[1-9][0-9]*", workspace):
             raise ValueError(f"a Monitor workspace override needs a numbered workspace, not {workspace!r}: "
-                             "Hyprland can't match a named workspace on one monitor")
+                             "Hyprland can't match a named workspace on one monitor. "
+                             "Give it a Workspace override under All monitors instead")
     elif workspace is not None and not workspace.strip():
         raise ValueError("a workspace needs a name or number")
 
