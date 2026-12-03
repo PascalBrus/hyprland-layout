@@ -1694,14 +1694,14 @@ class Uninstaller(Adw.Application):
         GLib.timeout_add_seconds(120, lambda: self.release() or False)
 
 
-def uninstall(environ) -> int:
-    """threecol-settings --uninstall: remove the installed app, then offer to remove the require."""
+def uninstall(environ, config: str | None = None) -> int:
+    """threecol-settings --uninstall [--config PATH]: remove the installed app, then offer to remove the require."""
     where = installer.Places(environ)
     if not installer.installed(where):
         print(f"threecol-settings isn't installed in {where.share}: nothing to remove", file=sys.stderr)
         return 1
     settings, require = None, None
-    located = config_locate.locate(None, environ)
+    located = config_locate.locate(config, environ)
     if located.entry is not None and located.entry.exists():
         cat = catalogue.load()
         settings = config_locate.settings_file_in(located.entry, lua_import.read(cat, located.entry))
@@ -1736,7 +1736,7 @@ def main(argv=None):
     GLib.set_prgname("threecol-settings")
     GLib.set_application_name(TITLE)
     if args.uninstall:
-        return uninstall(os.environ)
+        return uninstall(os.environ, args.config)
     return App(config_locate.locate(args.config, os.environ), args.select).run([sys.argv[0]])
 
 

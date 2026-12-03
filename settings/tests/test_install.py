@@ -110,9 +110,9 @@ def test_if_installed_refreshes_an_install(home):
     assert stamp.read_text().strip() == head()
 
 
-def uninstall(home, **env):
-    return subprocess.run([str(home / ".local/bin/threecol-settings"), "--uninstall"], env=env_for(home, **env),
-                          capture_output=True, text=True)
+def uninstall(home, *args, **env):
+    return subprocess.run([str(home / ".local/bin/threecol-settings"), "--uninstall", *args],
+                          env=env_for(home, **env), capture_output=True, text=True)
 
 
 def test_uninstall_on_a_clean_home_leaves_it_clean(home):
@@ -140,6 +140,20 @@ def test_uninstall_leaves_the_settings_file_and_says_why_the_require_should_go(h
     assert (hypr / "hyprland.lua").read_text() == config
     assert f"{hypr / 'threecol-settings.lua'}, stays" in done.stdout
     assert 'require("threecol-settings")' in done.stdout and "hyprland.lua:4" in done.stdout
+
+
+def test_uninstall_reads_the_config_given_with_config(home, tmp_path):
+    mine = tmp_path / "elsewhere"
+    mine.mkdir()
+    (mine / "hyprland.lua").write_text('-- threecol Settings app: keep this line last\nrequire("threecol-settings")\n')
+    (mine / "threecol-settings.lua").write_text(settings_file.HEADER + "\n")
+    install(home)
+
+    done = uninstall(home, "--config", str(mine / "hyprland.lua"))
+
+    assert done.returncode == 0, done.stderr
+    assert f"{mine / 'threecol-settings.lua'}, stays" in done.stdout
+    assert "hyprland.lua:2" in done.stdout
 
 
 def test_hyprpm_refreshes_the_app_after_building_the_plugin():
