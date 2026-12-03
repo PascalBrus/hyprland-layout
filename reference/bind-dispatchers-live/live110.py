@@ -37,6 +37,15 @@ def toast(a, combo, label):
     return [x for x in app.find(a, app.showing) if x.get_name() == f"{combo} taken from {label}"]
 
 
+def toast_comes(a, combo, label):
+    """The toast, once it shows: the app takes up to a few tenths of a second to add it."""
+    for _ in range(30):
+        if found := toast(a, combo, label):
+            return found
+        time.sleep(0.1)
+    return []
+
+
 def undo_buttons(a):
     return [x for x in l8.accessible(a, "Undo") if x.get_role() == app.Atspi.Role.BUTTON]
 
@@ -92,7 +101,7 @@ def move_toast_and_undo():
     a = start()
     l8.type_combo(a, "Focus left", "SUPER + Y")
     l8.type_combo(a, "Focus right", "super + y")
-    expect(toast(a, "SUPER + Y", "Focus left"), "no 'SUPER + Y taken from Focus left' toast")
+    expect(toast_comes(a, "SUPER + Y", "Focus left"), "no 'SUPER + Y taken from Focus left' toast")
     expect(len(l8.accessible(a, "Remove SUPER + Y")) == 1, "SUPER + Y isn't on exactly one target after the move")
     time.sleep(7)
     expect(toast(a, "SUPER + Y", "Focus left"), "the toast went away by itself")
@@ -110,13 +119,13 @@ def leaving_or_saving_makes_the_move_final():
     a = start()
     l8.type_combo(a, "Focus left", "SUPER + Y")
     l8.type_combo(a, "Focus right", "SUPER + Y")
-    expect(toast(a, "SUPER + Y", "Focus left"), "no toast after the first move")
+    expect(toast_comes(a, "SUPER + Y", "Focus left"), "no toast after the first move")
     l8.open_entry(CHAIN)
     time.sleep(0.6)
     expect(not toast(a, "SUPER + Y", "Focus left") and not undo_buttons(a), "the toast outlives leaving the screen")
     l8.open_entry(FOCUS)
     l8.type_combo(a, "Focus left", "SUPER + Y")
-    expect(toast(a, "SUPER + Y", "Focus right"), "no toast after moving it back")
+    expect(toast_comes(a, "SUPER + Y", "Focus right"), "no toast after moving it back")
     app.press(app.button(a, "Save"))
     time.sleep(0.6)
     expect(not toast(a, "SUPER + Y", "Focus right") and not undo_buttons(a), "the toast outlives Save")

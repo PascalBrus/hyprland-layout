@@ -6,7 +6,7 @@ overrides, the combos per Bind target, and what is unsaved.
     m.dirty, m.changed(), m.changed_groups()
     m.revert("left_width")     # the global value back to the saved one
     m.mark_saved()             # after Save wrote m.values(), m.overrides() and m.binds()
-    m.take(values, overrides)  # start again from an import, as unsaved changes (binds kept)
+    m.take(values, overrides, binds, unbind)  # start again from an import, as unsaved changes
 
     m.add_workspace("name:web")              # the user's exact string
     m.set_override("2", "left_rows", 0)      # ValueError if global only
@@ -19,7 +19,7 @@ overrides, the combos per Bind target, and what is unsaved.
     m.remove_combo(lua, 0)
     m.set_option(lua, 0, "locked", True)   # a switch, or the description
     m.combos(lua), m.binds(), m.keys_text(dispatcher), m.changed_targets()
-    m.saved_combos(), m.label(lua)
+    m.saved_combos(), m.label(lua), m.unbind()
 
 A value differs from its saved one or it doesn't: changing a value back
 makes it clean again; the same goes for a Bind target's combos. A workspace
@@ -37,7 +37,7 @@ PLACES = 4
 
 class Model:
     def __init__(self, cat: Catalogue, saved: dict, saved_overrides: dict | None = None,
-                 saved_binds: dict | None = None):
+                 saved_binds: dict | None = None, saved_unbind=()):
         self._settings = {s.name: s for s in cat.settings}
         self._saved = {name: _normal(s, saved.get(name, s.default)) for name, s in self._settings.items()}
         self._values = dict(self._saved)
@@ -48,6 +48,8 @@ class Model:
         self._targets = {t.lua: (t, d) for d in cat.dispatchers for t in d.targets}
         self._saved_combos = {lua: tuple(b) for lua, b in (saved_binds or {}).items() if b and lua in self._targets}
         self._combos = dict(self._saved_combos)
+        self._saved_unbind = tuple(saved_unbind)
+        self._unbind = self._saved_unbind
 
     def value(self, name: str):
         return self._values[name]
@@ -65,12 +67,19 @@ class Model:
     def revert(self, name: str) -> None:
         self._values[name] = self._saved[name]
 
-    def take(self, values: dict, overrides: dict) -> None:
-        """Start again from an import: its values (the default where it has none) and its overrides.
+    def take(self, values: dict, overrides: dict, binds: dict | None = None, unbind=None) -> None:
+        """Start again from an import: its values (the default where it has none), its overrides,
+        and, when given, its combos and the keys it found to unbind.
 
         The saved state stays, so whatever differs from the Settings file is
         an unsaved change. A value a setting can't take gives the default.
+        The combos are taken as they are: one bound to two targets stays on
+        both (clashes.doubles warns about it), nothing moves.
         """
+        if binds is not None:
+            self._combos = {lua: tuple(b) for lua, b in binds.items() if b and lua in self._targets}
+        if unbind is not None:
+            self._unbind = tuple(unbind)
         self._values = {}
         for name, s in self._settings.items():
             value = _normal(s, values.get(name, s.default))
@@ -82,6 +91,7 @@ class Model:
     def mark_saved(self) -> None:
         self._saved = dict(self._values)
         self._saved_combos = dict(self._combos)
+        self._saved_unbind = self._unbind
         self._overrides = self.overrides()
         self._saved_overrides = self.overrides()
 
@@ -136,7 +146,7 @@ class Model:
 
     @property
     def dirty(self) -> bool:
-        return bool(self.changed() or self.changed_targets())
+        return bool(self.changed() or self.changed_targets() or self._unbind != self._saved_unbind)
 
     def text(self, name: str) -> str:
         return text_of(self._values[name])
@@ -150,9 +160,13 @@ class Model:
         """Bind target Lua -> [Bind], for the Settings file."""
         return {lua: list(b) for lua, b in self._combos.items()}
 
-    def saved_combos(self) -> set[str]:
-        """The combos the saved Settings file binds: the `own` of clashes.outside."""
-        return {b.combo for binds in self._saved_combos.values() for b in binds}
+    def saved_combos(self) -> list[str]:
+        """The combos the saved Settings file holds, once per bind."""
+        return [b.combo for binds in self._saved_combos.values() for b in binds]
+
+    def unbind(self) -> list[str]:
+        """The keys import found for the Bind targets, as written: Save unbinds them."""
+        return list(self._unbind)
 
     def add_combo(self, lua: str, text: str) -> Move | None:
         """Add a typed combo to the target, with the target's default options.

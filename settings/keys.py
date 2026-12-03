@@ -209,3 +209,9 @@ def _keysym_name(name: str) -> str | None:
     if _XKB.xkb_keysym_get_name(sym, buf, len(buf)) < 0:
         return None
     return buf.value.decode()
+
+
+def key_string(text: str) -> str:
+    """A key string as hl.unbind matches it: case and spaces ignored, but
+    not the modifier names (MOD4 isn't SUPER) or their order."""
+    return "".join(text.split()).upper()

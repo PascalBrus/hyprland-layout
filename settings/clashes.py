@@ -12,7 +12,7 @@ in the one spelling keys.parse gives clash when they are equal.
 import re
 from dataclasses import dataclass
 
-from keys import Bind, ComboError, parse
+from keys import Bind, ComboError, key_string, parse
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,9 @@ class Other:
     """
     what: str
     where: str | None = None
+    key: str | None = None  # as written in the user's files; None when only hyprctl knows it
+    by_hand: bool = False  # Save can't remove it and it may run the same: the user must
+    target: str | None = None  # the Bind target it runs, when it runs one
 
 
 # Hyprland's modifier mask bits (HL/src/devices/IKeyboard.hpp), in the order
@@ -95,13 +98,19 @@ def _what(entry: dict) -> str:
     return dispatcher
 
 
-def outside(live: list, own) -> dict:
-    """The binds outside the app: combo -> [Other], from `hyprctl binds -j`.
+def outside(live: list, own, files=(), unbound=()) -> dict:
+    """The binds outside the app: combo -> [Other], from `hyprctl binds -j` and the user's files.
 
     `own`: the combos the loaded Settings file binds. It loads last, so the
     last live bind on each of them is the app's own and is left out. Binds
     in a submap and catch-alls never clash. A reserved (dont_inhibit) bind
     is like any other.
+
+    `files`: the binds lua_import found (KeyBind). Each one that is still
+    live (its key isn't in `unbound`, the keys the loaded Settings file
+    unbinds) accounts for one live bind on its combo: a Bind target's is the
+    user's own for that target, not outside; any other is named with what it
+    runs and its file:line. hyprctl names the live binds left over.
     """
     by_combo = {}
     for entry in live:
@@ -109,10 +118,24 @@ def outside(live: list, own) -> dict:
         if entry.get("submap") or entry.get("catch_all") or combo is None:
             continue
         by_combo.setdefault(combo, []).append(Other(_what(entry)))
-    for combo in set(own):
-        if combo in by_combo:
+    for combo in own:
+        if by_combo.get(combo):
             by_combo[combo].pop()
-    return {combo: others for combo, others in by_combo.items() if others}
+    gone = {key_string(k) for k in unbound}
+    named = {}
+    for b in files:
+        if key_string(b.key) in gone:
+            continue
+        if by_combo.get(b.combo):
+            by_combo[b.combo].pop(0)
+        if b.target is None:
+            named.setdefault(b.combo, []).append(Other(b.what, b.where, b.key, by_hand=not b.read))
+    out = {}
+    for combo in [*named, *by_combo]:
+        others = named.get(combo, []) + by_combo.get(combo, [])
+        if others:
+            out[combo] = others
+    return out
 
 
 # ── the double-bind warning ──────────────────────────────────────────────
@@ -136,7 +159,83 @@ def doubles(binds: dict, outside: dict, label) -> dict:
     return found
 
 
-def warning(others: list) -> str:
-    """The chip's warning: what else the combo runs, with file:line when known."""
-    named = [f"{o.what} ({o.where})" if o.where else o.what for o in others]
-    return "Also bound to " + " and to ".join(named) + ("; both run" if len(named) == 1 else "; all run")
+def warning(others: list, target: str | None = None) -> str:
+    """The chip's warning: what else the combo runs, with file:line when known.
+
+    Louder for a bind Save can't remove (Other.by_hand): it says so, and
+    that it must be removed by hand. One that runs the chip's own `target`
+    runs instead of the app's (settings_file.write leaves the combo to it).
+    """
+    named = [o.what + (f" as {o.key}" if o.by_hand and o.key and not _one_spelling(o.key) else "")
+             + (f" ({o.where})" if o.where else "") for o in others]
+    instead = target is not None and any(o.by_hand and o.target == target for o in others)
+    running = len(others) + (0 if instead else 1)
+    run = "it runs instead of this one" if running == 1 else "both run" if running == 2 else "all run"
+    loud = [o.what for o in others if o.by_hand]
+    if not loud:
+        return "Also bound to " + " and to ".join(named) + "; " + run
+    subject = "it" if len(others) == 1 else " or ".join(loud)
+    return ("Also bound to " + " and to ".join(named) + f"; Save can't remove {subject}, so {run}: remove"
+            + (" it" if len(loud) == 1 else " them") + " by hand")
+
+
+def _one_spelling(key: str) -> bool:
+    try:
+        return key_string(key) == key_string(parse(key))
+    except ComboError:
+        return False
+
+
+# ── what Save can't override ─────────────────────────────────────────────
+
+def kept(outside: dict) -> tuple[set, set]:
+    """What Save must not unbind, for settings_file.write: (keep_bound, keep_keys).
+
+    keep_bound: the combos with an outside bind only hyprctl knows, whose
+    spelling isn't known; keep_keys: the spellings of those in the user's files.
+    """
+    return ({combo for combo, others in outside.items() if any(o.key is None for o in others)},
+            {o.key for others in outside.values() for o in others if o.key is not None})
+
+
+def stays(files, unbind, keep_bound, keep_keys) -> dict:
+    """The user's own binds for the Bind targets that Save leaves in place: combo -> [Other].
+
+    Save unbinds the keys import found (`unbind`) and each combo the app
+    binds, in the one spelling, but none that an outside bind uses
+    (keep_bound, keep_keys). hl.unbind matches the key string, so a bind
+    spelt MOD4, or with its modifiers in another order, that import didn't
+    find stays, and runs next to the app's.
+    """
+    keep = {key_string(k) for k in keep_keys}
+    removed = {key_string(k) for k in unbind}
+    out = {}
+    for b in files:
+        if b.target is None:
+            continue
+        key = key_string(b.key)
+        gone = key not in keep and b.combo not in keep_bound and (key in removed or key == key_string(b.combo))
+        if not gone:
+            out.setdefault(b.combo, []).append(Other(b.what, b.where, b.key, by_hand=True, target=b.target))
+    return out
+
+
+@dataclass(frozen=True)
+class Settled:
+    """What Save does around the binds it doesn't own, and what each combo warns about."""
+    keep_bound: set  # for settings_file.write
+    keep_keys: set
+    theirs: set  # (target Lua, combo): the user's own bind makes it and stays
+    others: dict  # combo -> [Other]: the outside binds and the user's that stay, for doubles
+
+
+def settle(outside: dict, files, unbind) -> Settled:
+    """kept(), stays() and the combos left to the user's own binds, in one."""
+    keep_bound, keep_keys = kept(outside)
+    left = stays(files, unbind, keep_bound, keep_keys)
+    return Settled(
+        keep_bound=keep_bound,
+        keep_keys=keep_keys,
+        theirs={(o.target, combo) for combo, others in left.items() for o in others},
+        others={combo: outside.get(combo, []) + left.get(combo, []) for combo in [*outside, *left]},
+    )

@@ -5,7 +5,7 @@ import pytest
 
 from catalogue import load
 from keys import Bind
-from settings_file import read, read_binds, read_overrides, write
+from settings_file import binds_part, read, read_binds, read_overrides, read_bound, read_unbinds, read_unbound, write
 
 CAT = load()
 
@@ -218,6 +218,68 @@ hl.bind("SUPER + R", hl.dsp.layout("reset"))
 """
 
 
+def test_the_keys_import_found_are_unbound_in_the_users_spelling_before_the_binds():
+    lua = write(CAT, {}, binds={FOCUS_LEFT: [Bind("SUPER + H")]},
+                unbind=["MOD4 + H", "SHIFT + SUPER + L", "SUPER + R"])
+
+    assert lua == CONFIG_EMPTY + """
+hl.unbind("MOD4 + H") -- found by import
+hl.unbind("SHIFT + SUPER + L") -- found by import
+hl.unbind("SUPER + R") -- found by import
+hl.unbind("SUPER + H")
+hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))
+"""
+
+
+def test_a_key_import_found_stays_bound_when_a_bind_outside_the_app_uses_it():
+    # keep_bound: combos hyprctl lists outside binds on, spelling unknown;
+    # keep_keys: the spellings of the outside binds in the user's files.
+    lua = write(CAT, {}, binds={FOCUS_LEFT: [Bind("SUPER + H"), Bind("SUPER + J")]},
+                unbind=["MOD4 + H", "SUPER + J", "MOD4 + K", "SUPER+L"],
+                keep_bound={"SUPER + K"}, keep_keys={"super + j", "SUPER + L"})
+
+    assert lua == CONFIG_EMPTY + """
+hl.unbind("MOD4 + H") -- found by import
+-- hl.unbind("SUPER + J") -- found by import; kept: a bind outside the app uses it
+-- hl.unbind("MOD4 + K") -- found by import; kept: a bind outside the app uses it
+-- hl.unbind("SUPER+L") -- found by import; kept: a bind outside the app uses it
+hl.unbind("SUPER + H")
+hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))
+hl.bind("SUPER + J", hl.dsp.focus({ direction = "left" }))
+"""
+
+
+def test_the_keys_import_found_read_back_kept_or_not():
+    lua = write(CAT, {}, binds={FOCUS_LEFT: [Bind("SUPER + H")]}, unbind=["MOD4 + H", "SUPER + \"J\""],
+                keep_keys={'SUPER + "J"'})
+
+    assert read_unbinds(lua) == ["MOD4 + H", 'SUPER + "J"']
+    assert read_binds(CAT, lua) == {FOCUS_LEFT: [Bind("SUPER + H")]}
+    assert read_unbinds(write(CAT, {})) == []
+    # What the file unbinds when Hyprland loads it: the kept key is a comment.
+    assert read_unbound(lua) == ["MOD4 + H", "SUPER + H"]
+
+
+SWAP_NEXT = 'hl.dsp.layout("swapnext")'
+
+
+def test_a_combo_the_users_own_bind_already_makes_and_save_cant_remove_is_left_to_it():
+    # theirs: (target, combo) pairs a bind in the user's files makes that
+    # Save can't unbind (clashes.stays): writing the app's too would run it twice.
+    binds = {FOCUS_LEFT: [Bind("SUPER + H")], SWAP_NEXT: [Bind("SUPER + P", {"locked": True})]}
+    lua = write(CAT, {}, binds=binds, unbind=["SUPER + P"], keep_keys={"SUPER + P"},
+                theirs={(SWAP_NEXT, "SUPER + P")})
+
+    assert lua == CONFIG_EMPTY + """
+-- hl.unbind("SUPER + P") -- found by import; kept: a bind outside the app uses it
+hl.unbind("SUPER + H")
+hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))
+-- hl.bind("SUPER + P", hl.dsp.layout("swapnext"), { locked = true }) -- your own bind makes it; Save can't remove that
+"""
+    assert read_binds(CAT, lua) == binds
+    assert read_bound(lua) == ["SUPER + H"]  # what Hyprland binds when it loads the file
+
+
 def test_a_combo_on_two_targets_is_unbound_once_so_both_binds_stay():
     lua = write(CAT, {}, binds={FOCUS_LEFT: [Bind("SUPER + J")], RESET: [Bind("SUPER + J")]})
 
@@ -296,3 +358,17 @@ def test_the_file_with_binds_is_valid_lua(tmp_path):
     path.write_text(write(CAT, EVERY_SETTING_CHANGED, binds=EVERY_TARGET_BOUND))
 
     subprocess.run(["luac", "-p", str(path)], check=True)
+
+
+def test_the_binds_part_is_what_the_bind_lines_say_commented_out_or_not():
+    binds = {FOCUS_LEFT: [Bind("SUPER + H")], SWAP_NEXT: [Bind("SUPER + P")]}
+    lua = write(CAT, {"step": 0.07}, binds=binds, unbind=["MOD4 + H"], theirs={(SWAP_NEXT, "SUPER + P")})
+
+    assert binds_part(lua) == [
+        'hl.unbind("MOD4 + H") -- found by import',
+        'hl.unbind("SUPER + H")',
+        'hl.bind("SUPER + H", hl.dsp.focus({ direction = "left" }))',
+        'hl.unbind("SUPER + P")',
+        '-- hl.bind("SUPER + P", hl.dsp.layout("swapnext")) -- your own bind makes it; Save can\'t remove that',
+    ]
+    assert binds_part(write(CAT, {"step": 0.07})) == []
