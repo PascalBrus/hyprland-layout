@@ -155,7 +155,10 @@ def tokens(text: str) -> list[Token]:
             line += lines
             pos = end
         elif kind == "number":
-            out.append(Token("number", _number(m.group()), line))
+            try:
+                out.append(Token("number", _number(m.group()), line))
+            except ValueError:
+                raise LuaSyntax(line, f"a malformed number {m.group()!r}") from None
             pos = m.end()
         elif kind == "name":
             word = m.group()
@@ -187,15 +190,22 @@ def _short_string(text, pos, quote, line):
             pos += 2
         elif e.isdigit():
             digits = re.match(r"\d{1,3}", text[pos + 1:])[0]
+            if int(digits) > 255:
+                raise LuaSyntax(line, f"a decimal escape \\{digits} past 255")
             out.append(chr(int(digits)))
             pos += 1 + len(digits)
         elif e == "x":
-            out.append(chr(int(text[pos + 2:pos + 4], 16)))
+            hexa = re.match(r"[0-9a-fA-F]{2}", text[pos + 2:pos + 4])
+            if hexa is None:
+                raise LuaSyntax(line, "\\x needs two hexadecimal digits")
+            out.append(chr(int(hexa[0], 16)))
             pos += 4
         elif e == "u":
-            end = text.index("}", pos)
-            out.append(chr(int(text[pos + 3:end], 16)))
-            pos = end + 1
+            code = re.match(r"\{([0-9a-fA-F]+)\}", text[pos + 2:])
+            if code is None or int(code[1], 16) > 0x10FFFF:
+                raise LuaSyntax(line, "\\u needs a code point in braces, such as \\u{48}")
+            out.append(chr(int(code[1], 16)))
+            pos += 2 + code.end()
         elif e == "z":
             pos += 2
             while pos < len(text) and text[pos].isspace():
