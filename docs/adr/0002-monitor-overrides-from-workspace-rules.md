@@ -9,7 +9,7 @@ Each monitor can have its own settings (a **Monitor override**) and its own per-
 
 ## Consequences
 
-- A workspace that moves to another monitor takes that monitor's settings at its next layout pass, not when it moves. Its Kept sizes come along and win over the new monitor's widths until `reset`. Windows pushed out by a smaller Row limit float, as when a Row limit is lowered.
+- A workspace that moves to another monitor takes that monitor's settings at its next layout pass. Hyprland 0.57 lays a workspace out again when it moves, so in practice they apply straight away. Its Kept sizes come along and win over the new monitor's widths until `reset`. Windows pushed out by a lower Row limit go where a lowered Row limit sends them: into a Stack on the other side, else into the other side's free Rows, else they float.
 - Named workspaces can't have a Monitor workspace override: Hyprland can't combine `name:` with `m[...]`. They still get Workspace and Monitor overrides.
 - A monitor is matched by its description, which `desc:` matches as a prefix. A description containing `]` can't be matched. Rules naming the connector (`m[DP-1]`) aren't imported by the app.
 - The order wins only while the app's `require` stays last in `hyprland.lua`, as for every other setting it writes.
