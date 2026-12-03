@@ -1,10 +1,12 @@
 """Finding the require that loads the Settings file, in the user's files."""
 
+from pathlib import Path
 from textwrap import dedent
 
 from catalogue import load
-from config_locate import MARKER, find_require
+from config_locate import MARKER, find_require, settings_file_in, state_dir
 from lua_import import read
+from settings_file import HEADER
 
 CAT = load()
 
@@ -119,3 +121,25 @@ def test_a_threecol_setting_or_bind_after_the_line_is_reported(tmp_path):
         """)
 
     assert found_in(tmp_path, entry).after == ("hyprland.lua:5", "late.lua:1", "hyprland.lua:7")
+
+
+def test_the_settings_file_is_the_one_a_require_loads(tmp_path):
+    entry = files(tmp_path, hyprland="""\
+        require("mine")
+        require("app.threecol")
+        """, mine="-- the user's\n", app__threecol=f"{HEADER}\n")
+
+    assert settings_file_in(entry, read(CAT, entry, home=tmp_path)) == entry.parent / "app" / "threecol.lua"
+
+
+def test_with_no_require_to_one_the_settings_file_goes_next_to_hyprland_lua(tmp_path):
+    entry = files(tmp_path, hyprland="""\
+        require("mine")
+        """, mine="-- the user's\n")
+
+    assert settings_file_in(entry, read(CAT, entry, home=tmp_path)) == entry.parent / "threecol-settings.lua"
+
+
+def test_backups_go_to_the_state_folder():
+    assert state_dir({"HOME": "/home/u"}) == Path("/home/u/.local/state/threecol-settings")
+    assert state_dir({"HOME": "/home/u", "XDG_STATE_HOME": "/s"}) == Path("/s/threecol-settings")

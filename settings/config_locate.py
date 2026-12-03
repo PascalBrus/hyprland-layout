@@ -15,6 +15,8 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from settings_file import HEADER
+
 NAME = "threecol-settings.lua"
 MARKER = "-- threecol Settings app: keep this line last"
 
@@ -57,6 +59,36 @@ def find_require(found, settings: Path) -> Require | None:
             after = tuple(s.where for s in found.steps[i + 1:] if isinstance(s, Touch))
             return Require(step.file, step.line, step.module, step.where, after)
     return None
+
+
+def settings_file_in(entry: Path, found) -> Path:
+    """The Settings file: the first file a require in `found` loads that the app wrote.
+
+    Else threecol-settings.lua next to hyprland.lua. So a Settings file the
+    user moved is found again from the require.
+    """
+    for step in found.steps:
+        if isinstance(step, Required):
+            for f in step.files:
+                if f.is_file():
+                    if _written_by_app(f):
+                        return f
+                    break
+    return Path(entry).parent / NAME
+
+
+def _written_by_app(path: Path) -> bool:
+    try:
+        with open(path) as f:
+            return f.readline().rstrip("\n") == HEADER
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def state_dir(environ) -> Path:
+    """Where the app keeps its backups and history: $XDG_STATE_HOME/threecol-settings, else ~/.local/state's."""
+    base = environ.get("XDG_STATE_HOME") or str(Path(environ.get("HOME") or Path.home()) / ".local" / "state")
+    return Path(base) / "threecol-settings"
 
 
 def require_files(module: str, folder: Path, home: Path) -> list[Path]:
