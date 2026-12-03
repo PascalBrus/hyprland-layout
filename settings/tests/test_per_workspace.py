@@ -62,14 +62,28 @@ def test_global_only_settings_say_so_and_per_workspace_ones_dont():
 LAPTOP, WIDE = "BOE 0x0BCA", "LG ULTRAWIDE"
 
 
-def test_under_a_monitor_the_rows_are_its_numbered_workspaces_each_scoped_to_the_monitor():
+def test_under_a_monitor_the_rows_are_its_workspaces_a_numbered_one_scoped_to_the_monitor():
     m = Model(CAT, {}, {(None, "2"): {"left_rows": 0}, (None, "name:web"): {"left_rows": 1},
                         (LAPTOP, "7"): {"left_rows": 2}, (WIDE, "8"): {"left_rows": 3},
                         (LAPTOP, None): {"left_rows": 1}, (LAPTOP, "2"): {"right_rows": 1}})
 
     got = rows(m, SETTINGS["left_rows"], LAYOUTS, LAPTOP)
 
-    assert [r.scope for r in got] == [(LAPTOP, "2"), (LAPTOP, "7")]
+    assert [(r.scope, r.settable) for r in got] == [
+        ((LAPTOP, "2"), True), ((None, "name:web"), False), ((LAPTOP, "7"), True)]
+
+
+def test_under_a_monitor_a_named_workspace_shows_what_applies_there_read_only():
+    """A Monitor workspace override can't name a workspace, but the monitor's override still changes it."""
+    m = Model(CAT, {"left_rows": 3}, {(None, "name:web"): {"left_rows": 0, "right_rows": 1},
+                                      (LAPTOP, None): {"left_rows": 1}})
+
+    on_laptop = rows(m, SETTINGS["left_rows"], LAYOUTS, LAPTOP)
+    on_wide = rows(m, SETTINGS["left_rows"], LAYOUTS, WIDE)
+
+    assert [(r.scope, r.text, r.source, r.overridden, r.settable) for r in on_laptop] == [
+        ((None, "name:web"), "1", "from this monitor", False, False)]
+    assert [(r.text, r.source) for r in on_wide] == [("0", "from All monitors")]
 
 
 def test_under_a_monitor_a_row_shows_what_applies_there_and_where_it_comes_from():

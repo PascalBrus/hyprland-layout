@@ -1099,6 +1099,7 @@ class Window(Adw.ApplicationWindow):
 
         Under a monitor each row shows what applies there and where it comes from
         (subtitle); its control and ↺ edit the Monitor workspace override only.
+        A named workspace's row there is read-only.
         """
         monitor = self.viewing.monitor
         group = Adw.PreferencesGroup(title="Per workspace" if monitor is None
@@ -1115,6 +1116,13 @@ class Window(Adw.ApplicationWindow):
             text = Gtk.Label(label=r.text, css_classes=["dim-label"])
             dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], visible=r.dirty, tooltip_text="Unsaved change")
             self.workspace_widgets[r.scope] = (text, dot, row, note)
+            if not r.settable:
+                # A named workspace: the monitor's override changes it, but it can't have its own value there.
+                row.set_tooltip_text(f"A named workspace can't have its own value on {self.viewing.short}: "
+                                     "change its Workspace override under All monitors")
+                row.add_suffix(text)
+                group.add(row)
+                continue
             if r.overridden:
                 # ↺ goes back to what is under it; the control edits the scope's own value.
                 tip = "Back to global" if monitor is None else f"Back to what applies on {self.viewing.short}"
