@@ -3,7 +3,8 @@
     found = read(cat, entry)                  # entry: the hyprland.lua
     found = read(cat, entry, skip=settings)   # leave the Settings file out
     found.settings    # name -> Set(value, where), the last one Lua would apply
-    found.overrides   # Scope (None, workspace) -> {name -> Set}, from hl.workspace_rule layout_opts
+    found.overrides   # Scope (monitor, workspace) -> {name -> Set}, from hl.workspace_rule layout_opts:
+                      #   "m[desc:X]" -> (X, None), "r[N-N] m[desc:X]" -> (X, "N"), one without m[ -> (None, it)
     found.rules       # [{"workspaceString", "layout"}], for hypr.Layouts
     found.couldnt     # [Problem(where, what)]: the Couldn't import list
     found.steps       # [config_locate.Require | Touch], in the order Lua runs them
@@ -13,7 +14,8 @@ understands literal calls, `local`s holding literals or tables, and `..`.
 Anything else that might set a threecol setting or layout_opts goes to
 Couldn't import with its file:line: a call in a loop, an if or a function, a
 value it can't work out, an invalid value, an unknown setting or
-layout_opts key. It never runs the files.
+layout_opts key, a workspace rule with `m[` other than the two shapes above.
+It never runs the files.
 
 Calls are handled by name in Reader.CALLS, so another statement (hl.bind) is
 one more handler. A call's arguments come as Python values: str, int,
@@ -244,7 +246,7 @@ def read(cat: Catalogue, entry, skip=None, home=None) -> Found:
 @dataclass
 class Imported:
     values: dict  # every setting -> the value to start from
-    overrides: dict  # Scope (None, workspace) -> {name -> value}
+    overrides: dict  # Scope (monitor, workspace) -> {name -> value}
     also_set: dict  # name -> file:line, for each setting the user's own files set
     couldnt: list  # [Problem]
     rules: list  # for hypr.Layouts
@@ -424,7 +426,7 @@ def _workspace_rule(self, path, args, line, context):
         self.couldnt(path, line, f"hl.workspace_rule with layout_opts {context}" if opts is not None
                      else f"hl.workspace_rule with a layout {context}")
         return
-    workspace, _ = rule.get("workspace")
+    workspace, workspace_line = rule.get("workspace")
     if _is_number(workspace):
         workspace = _lua_text(workspace)
     if not isinstance(workspace, str):
@@ -434,6 +436,11 @@ def _workspace_rule(self, path, args, line, context):
     if isinstance(layout, str):
         self.found.rules.append({"workspaceString": workspace, "layout": layout})
     if opts is None:
+        return
+    scope = _scope(workspace)
+    if scope is None:
+        self.couldnt(path, workspace_line, f"layout_opts for workspace {workspace}: only m[desc:…] and"
+                                           " r[N-N] m[desc:…] rules import; Hyprland still applies this one")
         return
     if not isinstance(opts, Table):
         self.couldnt(path, opts_line, f"layout_opts for workspace {workspace} it can't read")
@@ -448,8 +455,22 @@ def _workspace_rule(self, path, args, line, context):
             self.couldnt(path, key_line, f"layout_opts {key} for workspace {workspace}: {value.why};"
                                          " it follows the global value")
             continue
-        self.found.overrides.setdefault((None, workspace), {})[key] = Set(value, self.where(path, key_line))
+        self.found.overrides.setdefault(scope, {})[key] = Set(value, self.where(path, key_line))
         self.found.steps.append(config_locate.Touch(self.where(path, key_line)))
+
+
+# Hyprland skips C isspace() whitespace around bracket statements, and keeps what's inside as written.
+_MONITOR = re.compile(r"[ \t\n\v\f\r]*(?:r\[([1-9][0-9]*)-\1\][ \t\n\v\f\r]*)?"
+                      r"m\[desc:([^\]]*[^\]\s][^\]]*)\][ \t\n\v\f\r]*")
+
+
+def _scope(workspace: str):
+    """The scope a rule's workspace string sets, or None for a monitor rule of another shape."""
+    if m := _MONITOR.fullmatch(workspace):
+        return (m[2], m[1])
+    if "m[" in workspace:
+        return None
+    return (None, workspace)
 
 
 @handles("hl.bind")
