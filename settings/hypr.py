@@ -7,22 +7,31 @@
 
     hypr.running()               # a Hyprland session hyprctl can reach
     hypr.option("left_rows")     # plugin:threecol:left_rows's live value, or None
+    hypr.threecol_loaded()       # hyprctl plugin list names threecol
+    hypr.threecol_listed()       # hyprpm list names threecol: installed with hyprpm
+    hypr.package_path()          # Lua's package.path: confirms hyprland.lua's folder
 
     hypr.events_socket()         # socket2, whose lines the app reads
     hypr.reloaded(line)          # one says Hyprland reloaded its config
+    hypr.autoreload()            # misc.disable_autoreload is off
+    hypr.config_errors()         # hyprctl -j configerrors, its "" left out
 
-Each call does nothing outside a Hyprland session or without hyprctl. More
-calls (configerrors) come with later tickets, behind an interface tests can
-fake (#103): lua_import.import_config takes anything with running() and
-option(), such as this module.
+Each call does nothing outside a Hyprland session or without hyprctl. Tests
+fake this interface (#103): lua_import.import_config takes anything with
+running() and option(), saving.Saving anything with running(),
+autoreload() and config_errors(), and detect.detect anything with
+running(), threecol_loaded(), threecol_listed() and option(), such as this
+module.
 """
 
 import json
 import os
+import re
 import shutil
 import subprocess
 
 import clashes
+import errors
 
 
 def focus_window(pid: int) -> None:
@@ -119,6 +128,53 @@ def option_value(reply):
             value = reply[kind]
             return "unlimited" if kind == "int" and value == UNLIMITED_SETTING else value
     return None
+
+
+def threecol_loaded() -> bool:
+    """Whether `hyprctl plugin list` names threecol; False outside a Hyprland session."""
+    return threecol_in(_json("plugin", "list"))
+
+
+def threecol_in(reply) -> bool:
+    """Whether a hyprctl -j plugin list reply names threecol."""
+    return isinstance(reply, list) and any(isinstance(p, dict) and p.get("name") == "threecol" for p in reply)
+
+
+def threecol_listed() -> bool | None:
+    """Whether `hyprpm list` names threecol, enabled or not; None without an answer (no hyprpm, or it failed)."""
+    if shutil.which("hyprpm") is None:
+        return None
+    try:
+        done = subprocess.run(["hyprpm", "list"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode != 0:
+        return None
+    return threecol_in_hyprpm(done.stdout)
+
+
+def threecol_in_hyprpm(text) -> bool:
+    """Whether hyprpm list's output has a "Plugin threecol" line (its colours left out)."""
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", text or "")
+    return any(re.search(r"\bPlugin threecol$", line.strip()) for line in plain.splitlines())
+
+
+def autoreload() -> bool:
+    """Whether Hyprland reloads by itself when a config file changes: misc.disable_autoreload off, or unknown."""
+    return option_value(_json("getoption", "misc:disable_autoreload")) is not True
+
+
+def config_errors() -> list[str]:
+    """`hyprctl -j configerrors` without its "" entries: the error overlay's list.
+
+    Never `hyprctl eval`, which wipes it (#98).
+    """
+    return errors.listed(_json("configerrors"))
+
+
+def package_path() -> str | None:
+    """Lua's package.path in Hyprland's config state, whose first folder is hyprland.lua's."""
+    return _run("repl", "package.path")
 
 
 def binds() -> list:

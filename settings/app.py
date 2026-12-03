@@ -1,14 +1,17 @@
 """threecol-settings: the Settings app's window (GTK 4 and libadwaita).
 
-    python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows]
+    python3 settings/app.py [--config PATH/hyprland.lua] [--select left_rows] [--uninstall]
 
 The thin GTK layer over catalogue, model, controls, per_workspace, search,
-settings_file, resolve, lua_import, clashes and config_locate. It isn't unit-tested; it is checked by running it.
+settings_file, resolve, lua_import, clashes, config_locate, errors, saving,
+history, detect and installer. It isn't unit-tested; it is checked by
+running it.
 """
 
 import argparse
 import os
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 
 import gi
@@ -20,11 +23,15 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango  # noqa: E402
 sys.path.insert(0, str(Path(__file__).parent))
 import catalogue  # noqa: E402
 import clashes  # noqa: E402
+import history  # noqa: E402
 import hypr  # noqa: E402
+import installer  # noqa: E402
 import lua_import  # noqa: E402
 import resolve  # noqa: E402
+import saving  # noqa: E402
 import settings_file  # noqa: E402
-from config_locate import config_path, settings_path  # noqa: E402
+import config_locate  # noqa: E402
+import detect  # noqa: E402
 from controls import control  # noqa: E402
 from gif_view import gif_view  # noqa: E402
 from keys import CANCEL, DESCRIPTION, FIXED, SWITCHES, ComboError, clicked, recorded  # noqa: E402
@@ -32,24 +39,35 @@ from model import Model, text_of  # noqa: E402
 from per_workspace import rows as workspace_rows, scope_note  # noqa: E402
 from search import hits  # noqa: E402
 
-APP_ID = "io.github.PascalBrus.ThreecolSettings"
+APP_ID = installer.APP_ID
+HERE = Path(__file__).resolve().parent
 TITLE = "threecol settings"
 DOT = "●"
+AUTORELOAD_NOTE = "https://github.com/PascalBrus/hyprland-layout/blob/master/settings/README.md#autoreload-off"
+LOAD_STEP = "https://github.com/PascalBrus/hyprland-layout#install-with-hyprpm"
+UNINSTALL = "https://github.com/PascalBrus/hyprland-layout/blob/master/settings/README.md#uninstall"
+NOT_LOADED = ("threecol isn't loaded: changes are saved but take effect once it is."
+              f' Load it at start-up with <tt>hyprpm reload</tt>: <a href="{LOAD_STEP}">Install with hyprpm</a>')
+UPDATE = "hyprpm update"
+NEEDS_NEWER = "Needs a newer threecol"
 
 CSS = """
 .dirty-dot { color: @accent_color; font-size: 0.7em; }
 .warning-badge { color: @warning_color; }
 .rule-warning { padding: 8px 12px; }
 .gif-placeholder { min-height: 180px; }
+banner.save-errors > revealer > widget { background-color: alpha(@error_color, 0.35); }
+banner.config-warnings > revealer > widget { background-color: alpha(@warning_color, 0.35); }
+revealer.outside-edit > box { background-color: alpha(@warning_color, 0.35); }
 """
 
 
 class App(Adw.Application):
-    def __init__(self, entry: Path, path: Path, select: str | None = None):
+    def __init__(self, located: config_locate.Located, select: str | None = None):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
-        self.entry = entry
-        self.path = path
+        self.located = located
         self.first = select
+        self.choosing = False  # the file chooser for hyprland.lua shows
 
     def do_startup(self):
         Adw.Application.do_startup(self)
@@ -62,18 +80,51 @@ class App(Adw.Application):
     def do_activate(self):
         # A second launch lands here in the first copy: bring its window forward.
         window = self.props.active_window
-        if window is None:
-            Window(self, self.entry, self.path, self.first).present()
-            return
-        window.present()
-        hypr.focus_window(os.getpid())
+        if window is not None:
+            window.present()
+            hypr.focus_window(os.getpid())
+        elif self.located.entry is not None:
+            self.open_window(self.located.entry, self.located.how)
+        elif not self.choosing:
+            self.choose_config()
+
+    def open_window(self, entry: Path, how: str):
+        Window(self, entry, settings_file_of(catalogue.load(), entry), how, self.first).present()
+
+    def choose_config(self):
+        """Nothing found, or several Hyprlands and none named: the user points to hyprland.lua."""
+        self.choosing = True
+        self.hold()
+        lua = Gtk.FileFilter(name="Lua files")
+        lua.add_pattern("*.lua")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(lua)
+        dialog = Gtk.FileDialog(title=f"Choose your hyprland.lua ({self.located.how})", filters=filters,
+                                default_filter=lua)
+
+        def chosen(dialog, result):
+            self.choosing = False
+            try:
+                file = dialog.open_finish(result)
+            except GLib.Error:
+                file = None
+            if file is not None and file.get_path():
+                self.open_window(Path(file.get_path()), f"chosen by you ({self.located.how})")
+            self.release()
+
+        dialog.open(None, None, chosen)
 
 
 class Window(Adw.ApplicationWindow):
-    def __init__(self, app: App, entry: Path, path: Path, select: str | None = None):
+    def __init__(self, app: App, entry: Path, path: Path, how: str, select: str | None = None):
         super().__init__(application=app, default_width=1150, default_height=760)
         self.entry = entry
         self.path = path
+        self.how = _confirmed(entry, how)
+        self.state = config_locate.state_dir(os.environ)
+        self.require = None  # the config_locate.Require that loads the Settings file, once checked
+        self.uninstalled = False  # by the plugin-gone offer: the window stays until closed
+        self.consent = None  # the Consent while a dialog answered through answer() shows
         self.cat = catalogue.load()
         saved, saved_overrides, saved_binds, unreadable, first_start = {}, {}, {}, None, False
         # What the saved Settings file unbinds and binds once Hyprland loads it.
@@ -89,7 +140,7 @@ class Window(Adw.ApplicationWindow):
         except FileNotFoundError:
             first_start = True
         except (OSError, UnicodeDecodeError) as e:
-            unreadable = f"Couldn't read {path.name}, starting from the defaults: {getattr(e, 'strerror', None) or e}"
+            unreadable = f"Couldn't read {path.name}, starting from the defaults: {_why(e)}"
         self.model = Model(self.cat, saved, saved_overrides, saved_binds, saved_unbind)
         # The user's own files are read on every start, for "also set in", the
         # rules' layouts and the binds that clash; their values and binds are
@@ -104,6 +155,12 @@ class Window(Adw.ApplicationWindow):
         self.move_toast = None  # the "taken from · Undo" toast while it shows
         # What a saved Settings file unbinds and binds, until Hyprland has loaded it.
         self.pending_binds = None
+        self.saving = saving.Saving(hypr, history.History(self.state / "history"))
+        self.known = self.saved_text  # the Settings file as the app last knew it on disk
+        self.monitor = None  # the Gio.FileMonitor on the Settings file
+        self.undo_offer = False  # the next Save toast has Undo Save
+        self.detected = detect.detect(self.cat, hypr)  # which settings the running threecol build has
+        self.timer = None  # the GLib source of the wait for a Save's reload
         self.events = self._watch_reloads()
         self.read_live_binds()
         self.settings = {s.name: s for s in self.cat.settings}
@@ -128,6 +185,49 @@ class Window(Adw.ApplicationWindow):
         open_action.connect("activate", lambda _a, name: self.select(self.entries[name.get_string()])
                             if name.get_string() in self.entries else None)
         self.add_action(open_action)
+        # The consent dialog's buttons, also on D-Bus for the live checks: an
+        # Adw dialog's content doesn't reach AT-SPI in the nested session.
+        answer = Gio.SimpleAction.new("consent", GLib.VariantType.new("s"))
+        answer.connect("activate", lambda _a, choice: self.answer(choice.get_string()))
+        self.add_action(answer)
+        move = Gio.SimpleAction.new("move-settings", None)
+        move.connect("activate", lambda *_: self.choose_settings_place())
+        self.add_action(move)
+        move_to = Gio.SimpleAction.new("move-settings-to", GLib.VariantType.new("s"))
+        move_to.connect("activate", lambda _a, where: self.move_settings(Path(where.get_string())))
+        self.add_action(move_to)
+        # #115: Discard changes, Undo Save, Restore earlier version… and the
+        # outside-edit bar's buttons; restore-version-at (a history path) and
+        # outside ("reload"/"keep") are for the live checks too.
+        self.discard_action = Gio.SimpleAction.new("discard", None)
+        self.discard_action.connect("activate", lambda *_: self.discard())
+        self.add_action(self.discard_action)
+        self.undo_save_action = Gio.SimpleAction.new("undo-save", None)
+        self.undo_save_action.connect("activate", lambda *_: self.undo_save())
+        self.undo_save_action.set_enabled(False)
+        self.add_action(self.undo_save_action)
+        versions = Gio.SimpleAction.new("restore-version", None)
+        versions.connect("activate", lambda *_: self.show_versions())
+        self.add_action(versions)
+        version_at = Gio.SimpleAction.new("restore-version-at", GLib.VariantType.new("s"))
+        version_at.connect("activate", lambda _a, at: self.restore_version(Path(at.get_string())))
+        self.add_action(version_at)
+        outside = Gio.SimpleAction.new("outside", GLib.VariantType.new("s"))
+        outside.connect("activate", lambda _a, choice: self.answer_outside(choice.get_string()))
+        self.add_action(outside)
+        config_errors = Gio.SimpleAction.new("config-errors", None)
+        config_errors.connect("activate", lambda *_: self.show_config_errors())
+        self.add_action(config_errors)
+        check_again = Gio.SimpleAction.new("check-again", None)
+        check_again.connect("activate", lambda *_: self.check_again())
+        self.add_action(check_again)
+        about = Gio.SimpleAction.new("about", None)
+        about.connect("activate", lambda *_: self.show_about())
+        self.add_action(about)
+        # #120: the plugin-gone offer, the banner's button; on D-Bus for the live checks.
+        uninstall = Gio.SimpleAction.new("uninstall", None)
+        uninstall.connect("activate", lambda *_: self.ask_uninstall())
+        self.add_action(uninstall)
 
         self.title = Adw.WindowTitle(title=TITLE)
         header = Adw.HeaderBar(title_widget=self.title)
@@ -137,6 +237,9 @@ class Window(Adw.ApplicationWindow):
         # Beside Save, which a warning never disables.
         self.warning_count = Gtk.Label(css_classes=["warning"], visible=False)
         header.pack_end(self.warning_count)
+        self.missing_count = Gtk.Label(css_classes=["dim-label"], visible=False,
+                                       tooltip_text=f"Your threecol build lacks them: {UPDATE}, then Check again")
+        header.pack_end(self.missing_count)
         preview = Gtk.Button(label="Settings file", tooltip_text="What Save would write")
         preview.connect("clicked", lambda *_: self.show_file())
         header.pack_start(preview)
@@ -148,13 +251,63 @@ class Window(Adw.ApplicationWindow):
         self.couldnt_button.add_css_class("warning")
         self.couldnt_button.connect("clicked", lambda *_: self.show_couldnt())
         header.pack_start(self.couldnt_button)
+        menu = Gio.Menu()
+        menu.append("Discard changes", "win.discard")
+        menu.append("Restore earlier version…", "win.restore-version")
+        menu.append("Move Settings file…", "win.move-settings")
+        menu.append("Check threecol again", "win.check-again")
+        menu.append("About threecol settings", "win.about")
+        self.errors_menu = Gio.Menu()  # "Hyprland config has errors", while it has
+        menu.append_section(None, self.errors_menu)
+        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu, tooltip_text="Menu"))
+
+        # What detection found (#101): Hyprland down, or threecol not loaded.
+        self.down_banner = Adw.Banner(title="Hyprland isn't running: changes are saved and take effect the next"
+                                            " time it starts", button_label="Check again", use_markup=False)
+        self.down_banner.connect("button-clicked", lambda *_: self.check_again())
+        self.plugin_banner = Adw.Banner(title=NOT_LOADED, button_label="Check again", use_markup=True)
+        self.plugin_banner.connect("button-clicked", lambda *_: self.ask_uninstall() if self.offer_uninstall()
+                                   else self.check_again())
+        # The paths in use, always shown.
+        self.where_label = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.MIDDLE, selectable=True,
+                                     css_classes=["dim-label", "caption"], margin_start=12, margin_end=12,
+                                     margin_top=4, margin_bottom=4)
+        self.require_banner = Adw.Banner(button_label="Add the line…", use_markup=False)
+        self.require_banner.connect("button-clicked", lambda *_: self.ask_to_add())
+        self.after_banner = Adw.Banner(use_markup=False)
+        # What the last Save did (#98): errors in the Settings file, new errors elsewhere, autoreload off.
+        self.save_banner = Adw.Banner(button_label="Restore previous save", use_markup=False,
+                                      css_classes=["save-errors"])
+        self.save_banner.connect("button-clicked", lambda *_: self.restore_previous())
+        self.new_errors_banner = Adw.Banner(use_markup=False, css_classes=["config-warnings"])
+        self.apply_banner = Adw.Banner(
+            title="Autoreload is off. Run <tt>hyprctl reload</tt> to apply."
+                  f' <a href="{AUTORELOAD_NOTE}">Autoreload off</a>',
+            button_label="Copy command", use_markup=True)
+        self.apply_banner.connect("button-clicked", lambda *_: self.copy("hyprctl reload", "Copied the command"))
+        self.outside_bar = self._outside_bar()
 
         self.toasts = Adw.ToastOverlay(child=self._body())
         view = Adw.ToolbarView(content=self.toasts)
         view.add_top_bar(header)
+        view.add_top_bar(self.where_label)
+        view.add_top_bar(self.down_banner)
+        view.add_top_bar(self.plugin_banner)
+        view.add_top_bar(self.require_banner)
+        view.add_top_bar(self.after_banner)
+        view.add_top_bar(self.save_banner)
+        view.add_top_bar(self.new_errors_banner)
+        view.add_top_bar(self.apply_banner)
+        view.add_top_bar(self.outside_bar)
         self.set_content(view)
+        self.show_where()
+        self.show_detected()
         self.refresh()
         self.show_inspector()
+        self.check_require()
+        self.show_save_result()
+        self.watch_file()
+        self.connect("close-request", lambda *_: self.on_close())
         if unreadable:
             self.toasts.add_toast(Adw.Toast(title=unreadable, timeout=0))
         if first_start:
@@ -279,17 +432,27 @@ class Window(Adw.ApplicationWindow):
         changed = self.model.changed()
         # With nothing unsaved, Save may still write another file: a bind in the
         # user's files came or went, so a key is now kept or left to theirs.
-        stale = not self.model.dirty and self.saved_text is not None and (
-            settings_file.binds_part(self.settings_lua()) != settings_file.binds_part(self.saved_text))
+        lua = None if self.model.dirty or self.saved_text is None else self.settings_lua()
+        stale = lua is not None and settings_file.binds_part(lua) != settings_file.binds_part(self.saved_text)
+        # The running build gained or lost a setting the file writes commented out.
+        build = lua is not None and (settings_file.needs_newer(self.cat, lua)
+                                     != settings_file.needs_newer(self.cat, self.saved_text))
+        stale = stale or build
         self.title.set_subtitle("Unsaved changes" if self.model.dirty
-                                else "Saved; your binds changed, Save updates the file" if stale else "Saved")
+                                else "Saved; your binds changed, Save updates the file" if stale and not build
+                                else "Saved; your threecol build changed, Save updates the file" if stale
+                                else "Saved, not applied yet" if self.saving.unapplied else "Saved")
         self.couldnt_button.set_label(f"Couldn't import ({len(self.couldnt)})")
         self.couldnt_button.set_visible(bool(self.couldnt))
         self.save_action.set_enabled(self.model.dirty or stale)
+        self.discard_action.set_enabled(self.model.dirty)
         for entry in self.cat.settings:
-            _row, value, dot = self.rows[_key(entry)]
+            row, value, dot = self.rows[_key(entry)]
             value.set_label(self.model.text(entry.name))
             dot.set_visible(entry.name in changed)
+            lacks = entry.name in self.detected.missing  # greyed out in place, still searchable
+            row.set_subtitle(NEEDS_NEWER if lacks else "")
+            (row.add_css_class if lacks else row.remove_css_class)("dim-label")
         targets = self.model.changed_targets()
         for entry in self.cat.dispatchers:
             _row, value, dot = self.rows[_key(entry)]
@@ -440,6 +603,9 @@ class Window(Adw.ApplicationWindow):
             scope = "per workspace" if entry.per_workspace else "global only"
             line = f"{entry.name} · default {text_of(entry.default)} · {scope}"
             box.append(Gtk.Label(label=line, xalign=0, selectable=True, css_classes=["dim-label", "monospace"]))
+            lacks = entry.name in self.detected.missing
+            if lacks:
+                box.append(self._needs_newer(entry))
             if entry.name in self.also_set:
                 box.append(Gtk.Label(label=f"Also set in {self.also_set[entry.name]}, overridden by Save", xalign=0,
                                      wrap=True, selectable=True, css_classes=["dim-label"]))
@@ -449,6 +615,7 @@ class Window(Adw.ApplicationWindow):
             box.append(self.global_warnings)
             if entry.per_workspace:
                 box.append(self._workspace_group(entry))
+                box.get_last_child().set_sensitive(not lacks)  # its rows' buttons and Add a workspace too
             else:
                 box.append(Gtk.Label(label=scope_note(entry), xalign=0, wrap=True, css_classes=["dim-label"]))
             if dispatchers := catalogue.switched(self.cat, entry.name):
@@ -485,7 +652,9 @@ class Window(Adw.ApplicationWindow):
         """A dispatcher's binds.* / wrap.* switches, each with a link to its own inspector."""
         group = Adw.PreferencesGroup(title="Switches")
         for setting in switches:
-            row = Adw.ActionRow(title=setting.label, subtitle=setting.name, use_markup=False)
+            lacks = setting.name in self.detected.missing
+            row = Adw.ActionRow(title=setting.label, subtitle=f"{setting.name} · {NEEDS_NEWER}" if lacks
+                                else setting.name, use_markup=False)
             for widget in self._control(setting, self.model.value(setting.name),
                                         lambda v, name=setting.name: self.change(name, v)):
                 row.add_suffix(widget)
@@ -750,9 +919,13 @@ class Window(Adw.ApplicationWindow):
         """The Per workspace list: a row per workspace, then Add a workspace."""
         group = Adw.PreferencesGroup(title="Per workspace")
         self.workspace_widgets = {}  # workspace -> (value label, dirty dot), kept current by refresh()
+        saved = settings_file.read_overrides(self.cat, self.saved_text or "")
         for r in workspace_rows(self.model, setting, self.layouts):
             title = f"Workspace {r.workspace}" if r.workspace.isdigit() else r.workspace
-            row = Adw.ActionRow(title=title, subtitle=r.note or "", use_markup=False)
+            note = r.note or ""
+            if setting.name in self.detected.missing and setting.name in saved.get(r.workspace, {}):
+                note = _not_applied(saved[r.workspace][setting.name])
+            row = Adw.ActionRow(title=title, subtitle=note, use_markup=False)
             text = Gtk.Label(label=r.text, css_classes=["dim-label"])
             dot = Gtk.Label(label=DOT, css_classes=["dirty-dot"], visible=r.dirty, tooltip_text="Unsaved change")
             self.workspace_widgets[r.workspace] = (text, dot)
@@ -791,6 +964,13 @@ class Window(Adw.ApplicationWindow):
         return group
 
     def _control(self, setting, value, on_change):
+        widgets = self._widgets(setting, value, on_change)
+        if setting.name in self.detected.missing:  # greyed out: the running build lacks it
+            for widget in widgets:
+                widget.set_sensitive(False)
+        return widgets
+
+    def _widgets(self, setting, value, on_change):
         c = control(setting)
         if c.widget == "switch":
             switch = Gtk.Switch(active=value, valign=Gtk.Align.CENTER)
@@ -877,38 +1057,114 @@ class Window(Adw.ApplicationWindow):
 
     def settings_lua(self):
         at = self.settled()
+        missing = self.detected.commented(settings_file.needs_newer(self.cat, self.saved_text or ""))
         return settings_file.write(self.cat, self.model.values(), self.model.overrides(), self.model.binds(),
                                    always=set(self.also_set), keep_bound=at.keep_bound, keep_keys=at.keep_keys,
-                                   unbind=self.model.unbind(), theirs=at.theirs)
+                                   unbind=self.model.unbind(), theirs=at.theirs, missing=missing)
 
     def save(self):
         self.end_move()
         lua = self.settings_lua()
+        first = not self.path.exists()
         try:
-            old = self.path.read_text()
-        except (OSError, UnicodeDecodeError):
-            old = None
-        try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            # In place, never temp-and-rename: Hyprland watches this file (#98).
-            with open(self.path, "w") as f:
-                f.write(lua)
+            toast = self.saving.save(self.path, lua)
         except OSError as e:
-            self.restore(old)
-            self.toasts.add_toast(Adw.Toast(title=f"Couldn't save: {e.strerror}", timeout=0))
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't save: {_why(e)}", timeout=0))
             return
         self.model.mark_saved()
-        self.saved_text = lua
+        self.offer_undo()
+        self.saved(lua, toast)
+        # The Settings file is written: now the line that loads it, if it's missing.
+        self.check_require()
+        if self.require is None:
+            self.stop_waiting()  # nothing loads the file, so no reload comes until the line is there
+            self.show_save_result(self.saving.unloaded())
+        if first and self.require is None:
+            self.ask_to_add()
+
+    def saved(self, lua, toast):
+        """`lua` is in the Settings file: wait for Hyprland's reload and say what Save did."""
+        self.saved_text = self.known = lua
+        self.outside_bar.set_reveal_child(False)  # Save wrote over the outside version, now in history
         # The live binds are the old file's until Hyprland reloads it, which
         # may be late or, with misc.disable_autoreload, only on hyprctl reload:
         # the new file's binds count as the app's own from then on.
         self.pending_binds = (settings_file.read_unbound(lua), settings_file.read_bound(lua))
         if self.events is None:
             self.after_reload()
+        self.stop_waiting()
+        if self.saving.waiting == saving.Waiting.RELOAD:
+            self.timer = GLib.timeout_add_seconds(saving.TIMEOUT, self.on_timeout)
         self.layouts = hypr.layouts(self.rules)
         self.show_inspector()
         self.refresh()
-        self.toasts.add_toast(Adw.Toast(title="Saved"))
+        self.show_save_result(toast)
+
+    def stop_waiting(self):
+        if self.timer is not None:
+            GLib.source_remove(self.timer)
+            self.timer = None
+
+    def on_timeout(self):
+        self.timer = None
+        self.show_save_result(self.saving.timed_out())
+        return GLib.SOURCE_REMOVE
+
+    def on_reloaded(self):
+        """configreloaded: sort the errors a Save brought, and take its binds as live."""
+        toast = self.saving.reloaded()
+        if self.saving.waiting is None:
+            self.stop_waiting()
+        self.redetect()
+        self.after_reload()
+        self.refresh()
+        self.show_save_result(toast)
+
+    def show_save_result(self, toast=None):
+        """The banners and the menu item from the last Save's errors, and its toast."""
+        found = self.saving.found
+        self.save_banner.set_title(found.red())
+        self.save_banner.set_tooltip_text("\n".join(found.settings_file))
+        self.save_banner.set_button_label("Restore previous save" if self.saving.previous is not None else None)
+        self.save_banner.set_revealed(bool(found.settings_file))
+        self.new_errors_banner.set_title(found.yellow())
+        self.new_errors_banner.set_tooltip_text("\n".join(found.elsewhere))
+        self.new_errors_banner.set_revealed(bool(found.elsewhere))
+        self.apply_banner.set_revealed(self.saving.unapplied)
+        self.errors_menu.remove_all()
+        if self.saving.errors:
+            self.errors_menu.append(f"Hyprland config has errors ({len(self.saving.errors)})", "win.config-errors")
+        if toast:
+            self.toasts.add_toast(self.save_toast(toast))
+
+    def restore_previous(self):
+        """The red banner's Restore previous save: the file before the last Save, written back and loaded."""
+        text = self.saving.previous
+        if text is None:
+            return
+        try:
+            toast = self.saving.restore()
+        except OSError as e:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't restore: {_why(e)}", timeout=0))
+            return
+        self.end_move()
+        self.undo_offer = False
+        self.model = Model(self.cat, settings_file.read(self.cat, text), settings_file.read_overrides(self.cat, text),
+                           settings_file.read_binds(self.cat, text), settings_file.read_unbinds(text))
+        self.saved(text, toast)
+
+    def show_config_errors(self):
+        """Hyprland's whole error list, errors from before a Save included."""
+        group = Adw.PreferencesGroup(description="Hyprland lists these errors in your config now.")
+        for entry in self.saving.errors:
+            group.add(Adw.ActionRow(title=entry, use_markup=False, title_selectable=True))
+        page = Adw.PreferencesPage()
+        page.add(group)
+        header = Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Hyprland config has errors",
+                                                            subtitle=str(self.entry)))
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(header)
+        Adw.Dialog(child=view, content_width=720, content_height=480).present(self)
 
     def after_reload(self):
         """Hyprland loaded its config again: a saved file's binds are live now, so ask for them."""
@@ -944,18 +1200,524 @@ class Window(Adw.ApplicationWindow):
             self.after_reload()
             return
         if hypr.reloaded(line.decode(errors="replace")):
-            self.after_reload()
+            self.on_reloaded()
         events.read_line_async(GLib.PRIORITY_DEFAULT, None, self._on_event)
 
-    def restore(self, old):
-        """Put back the file a failed Save truncated, as far as that works."""
-        if old is None:
+    # ── which threecol build runs (#101) ─────────────────────────────────
+
+    def redetect(self):
+        """Ask Hyprland again which settings the build has: on each reload and from Check again, never polled."""
+        found = detect.detect(self.cat, hypr)
+        changed, self.detected = found != self.detected, found
+        self.show_detected()
+        if changed:
+            self.show_inspector()
+            self.refresh()
+
+    def check_again(self):
+        self.redetect()
+        self.toasts.add_toast(Adw.Toast(
+            title="Hyprland isn't running" if not self.detected.running
+            else "threecol isn't loaded" if not self.detected.loaded
+            else self.detected.lacking(still=True) if self.detected.missing
+            else "Your threecol build has every setting"))
+
+    def show_detected(self):
+        """The banners and the count by Save from what detection found."""
+        self.down_banner.set_revealed(not self.detected.running)
+        if self.uninstalled:
+            self.plugin_banner.set_title("The Settings app is uninstalled: close this window when you're done")
+            self.plugin_banner.set_button_label(None)
+            self.plugin_banner.set_revealed(True)
+        elif self.offer_uninstall():
+            self.plugin_banner.set_title("threecol isn't loaded, and <tt>hyprpm list</tt> doesn't name it: it looks"
+                                         f' removed. <a href="{UNINSTALL}">Uninstalling</a>')
+            self.plugin_banner.set_button_label("Uninstall the app…")
+            self.plugin_banner.set_revealed(True)
+        else:
+            self.plugin_banner.set_title(NOT_LOADED)
+            self.plugin_banner.set_button_label("Check again")
+            self.plugin_banner.set_revealed(self.detected.running and not self.detected.loaded)
+        self.missing_count.set_label(self.detected.lacking())
+        self.missing_count.set_visible(bool(self.detected.missing))
+
+    def offer_uninstall(self) -> bool:
+        """threecol is gone and this is the installed app: the banner offers to uninstall it (#96)."""
+        return self.detected.gone and not self.uninstalled and _installed_copy()
+
+    def ask_uninstall(self):
+        self.check_require()
+        dialog = Adw.AlertDialog(heading="Uninstall the Settings app?",
+                                 body=installer.offer(installer.Places(os.environ), self.path, self.require))
+        dialog.add_response("cancel", "Not now")
+        dialog.add_response("uninstall", "Uninstall")
+        dialog.set_response_appearance("uninstall", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_close_response("cancel")
+        dialog.connect("response", lambda _d, choice: self.answer(choice))
+        self.consent = Consent(dialog, {"uninstall": self.uninstall})
+        dialog.present(self)
+
+    def uninstall(self):
+        """Remove the installed app; then, if a require loads the Settings file, offer to remove it."""
+        try:
+            removed = installer.uninstall(installer.Places(os.environ))
+        except OSError as e:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't uninstall: {_why(e)}", timeout=0))
+            return
+        self.uninstalled = True
+        self.show_detected()
+        self.toasts.add_toast(Adw.Toast(title=f"Uninstalled: removed {len(removed)} files. Your Settings file stays",
+                                        timeout=0))
+        if self.require is None:
+            return
+
+        def removed_line(backup):
+            self.check_require()
+            self.toasts.add_toast(Adw.Toast(title=f"Removed the line; the old file is in {backup}"))
+        self.consent = remove_line_dialog(self.require, self.state, self.answer, removed_line,
+                                          lambda why: self.toasts.add_toast(Adw.Toast(title=why, timeout=0)))
+        line = self.require.call
+        self.consent.choices["copy"] = lambda: self.copy(line)
+        self.consent.dialog.present(self)
+
+    def show_about(self):
+        commit = installer.stamp(HERE)
+        Adw.AboutDialog(
+            application_name=TITLE, application_icon=APP_ID, developer_name="Pascal B.",
+            version=commit[:12] if commit else "not installed",
+            comments=(f"Installed from threecol commit {commit}" if commit
+                      else f"Running from {HERE}, not installed"),
+            website="https://github.com/PascalBrus/hyprland-layout", license_type=Gtk.License.BSD_3).present(self)
+
+    def _needs_newer(self, setting):
+        """The inspector's note for a setting the build lacks: the update command and Check again."""
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, css_classes=["card", "rule-warning"])
+        card.append(Gtk.Label(label="Your threecol build doesn't have this setting yet", xalign=0, wrap=True,
+                              css_classes=["heading"]))
+        saved = settings_file.read(self.cat, self.saved_text or "")
+        if setting.name in saved:
+            card.append(Gtk.Label(label=_not_applied(saved[setting.name]), xalign=0, wrap=True))
+        actions = Gtk.Box(spacing=6)
+        actions.append(Gtk.Label(label=UPDATE, selectable=True, css_classes=["monospace"], hexpand=True, xalign=0))
+        copy = Gtk.Button(label="Copy command", tooltip_text=f"Update threecol: {UPDATE}")
+        copy.connect("clicked", lambda *_: self.copy(UPDATE, "Copied the command"))
+        actions.append(copy)
+        actions.append(Gtk.Button(label="Check again", action_name="win.check-again",
+                                  tooltip_text="Ask Hyprland again which settings threecol has"))
+        card.append(actions)
+        return card
+
+    # ── history, Discard, outside edits and closing (#115) ───────────────
+
+    def offer_undo(self):
+        """Save replaced a file: the next toast that says how the Save went has Undo Save."""
+        self.undo_offer = self.saving.previous is not None
+        self.undo_save_action.set_enabled(self.undo_offer)
+
+    def save_toast(self, title):
+        """A toast for what Save did, with Undo Save once after a Save (one toast at a time shows)."""
+        toast = Adw.Toast(title=title, use_markup=False)
+        if self.undo_offer:
+            self.undo_offer = False
+            toast.set_button_label("Undo Save")
+            toast.set_action_name("win.undo-save")
+            toast.set_timeout(10)
+        return toast
+
+    def undo_save(self):
+        if self.saving.previous is not None:
+            self.take_unsaved(self.saving.previous, "The file before that Save is back as unsaved changes")
+
+    def take_unsaved(self, text, toast):
+        """An earlier Settings file as unsaved changes: the file on disk stays until Save."""
+        self.end_move()
+        self.model.take(*history.parsed(self.cat, text))
+        self.show_inspector()
+        self.refresh()
+        self.toasts.add_toast(Adw.Toast(title=toast, use_markup=False))
+
+    def discard(self):
+        self.end_move()
+        self.model.discard()
+        self.show_inspector()
+        self.refresh()
+        self.toasts.add_toast(Adw.Toast(title="Discarded your changes"))
+
+    def show_versions(self):
+        """Restore earlier version…: the last saves, newest first, each with what it changed."""
+        try:
+            now = self.path.read_text()
+        except (OSError, UnicodeDecodeError):
+            now = self.saved_text or ""
+        saves = self.saving.history.saves(self.cat, now)
+        group = Adw.PreferencesGroup(
+            description="The Settings file before each of your last saves. Restoring one brings it in as"
+                        " unsaved changes; Save writes it." if saves else "No earlier saves yet.")
+        dialog = Adw.Dialog(content_width=720, content_height=480)
+        for version, said in saves:
+            row = Adw.ActionRow(title=f"Before the Save of {history.shown(version.when)}", subtitle=said,
+                                use_markup=False)
+            button = Gtk.Button(label="Restore", valign=Gtk.Align.CENTER, action_name="win.restore-version-at",
+                                action_target=GLib.Variant.new_string(str(version.path)))
+            button.connect("clicked", lambda *_: dialog.close())
+            row.add_suffix(button)
+            group.add(row)
+        page = Adw.PreferencesPage()
+        page.add(group)
+        view = Adw.ToolbarView(content=page)
+        view.add_top_bar(Adw.HeaderBar(title_widget=Adw.WindowTitle(title="Restore earlier version",
+                                                                    subtitle=str(self.path))))
+        dialog.set_child(view)
+        dialog.present(self)
+
+    def restore_version(self, path):
+        try:
+            text = path.read_text()
+        except (OSError, UnicodeDecodeError) as e:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't read it: {_why(e)}"))
+            return
+        when = history.shown(history.stamp_of(path.name) or path.name)
+        self.take_unsaved(text, f"The version from before the Save of {when} is back as unsaved changes")
+
+    def _outside_bar(self):
+        """Reload / Keep mine, when the Settings file changed on disk with changes unsaved here."""
+        label = Gtk.Label(label="The Settings file changed outside the app, and you have unsaved changes.",
+                          wrap=True, hexpand=True, xalign=0)
+        reload = Gtk.Button(label="Reload", action_name="win.outside",
+                            action_target=GLib.Variant.new_string("reload"),
+                            tooltip_text="Take the file on disk and drop your unsaved changes")
+        keep = Gtk.Button(label="Keep mine", action_name="win.outside",
+                          action_target=GLib.Variant.new_string("keep"),
+                          tooltip_text="Keep your changes; Save keeps the outside version in history")
+        box = Gtk.Box(spacing=6, margin_start=12, margin_end=12, margin_top=6, margin_bottom=6)
+        box.append(label)
+        box.append(reload)
+        box.append(keep)
+        return Gtk.Revealer(child=box, reveal_child=False, css_classes=["outside-edit"])
+
+    def watch_file(self):
+        """Watch the Settings file for edits from outside the app."""
+        if self.monitor is not None:
+            self.monitor.cancel()
+        self.monitor = Gio.File.new_for_path(str(self.path)).monitor_file(Gio.FileMonitorFlags.NONE, None)
+        self.monitor.connect("changed", self.on_file_changed)
+
+    def on_file_changed(self, _monitor, _file, _other, event):
+        if event not in (Gio.FileMonitorEvent.CHANGES_DONE_HINT, Gio.FileMonitorEvent.CREATED):
             return
         try:
-            with open(self.path, "w") as f:
-                f.write(old)
-        except OSError:
-            pass
+            disk = self.path.read_text()
+        except (OSError, UnicodeDecodeError):
+            disk = None
+        what = saving.outside_edit(disk, self.known, self.model.dirty)
+        if what is None:
+            return
+        self.known = disk
+        if what == saving.Outside.RELOAD:
+            self.take_saved(disk)
+            self.toasts.add_toast(Adw.Toast(title=f"{self.path.name} changed outside the app; loaded it"))
+        else:
+            self.outside_bar.set_reveal_child(True)
+
+    def answer_outside(self, choice):
+        """Reload takes the outside version; Keep mine keeps the unsaved changes, and Save keeps it in history."""
+        self.outside_bar.set_reveal_child(False)
+        if choice == "reload" and self.known is not None:
+            self.take_saved(self.known)
+            self.toasts.add_toast(Adw.Toast(title=f"Loaded {self.path.name} as changed outside the app"))
+
+    def take_saved(self, text):
+        """The Settings file on disk is the saved state now; Hyprland reloads it on its own."""
+        self.end_move()
+        self.saved_text = text
+        self.model = Model(self.cat, *history.parsed(self.cat, text))
+        self.pending_binds = (settings_file.read_unbound(text), settings_file.read_bound(text))
+        if self.events is None:
+            self.after_reload()
+        self.show_inspector()
+        self.refresh()
+
+    def on_close(self):
+        """Closing with unsaved changes asks Save / Discard / Cancel; True keeps the window."""
+        if not self.model.dirty:
+            return False
+        dialog = Adw.AlertDialog(heading="Save your changes?",
+                                 body="Closing without saving throws away your unsaved changes.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("discard", "Discard")
+        dialog.add_response("save", "Save")
+        dialog.set_response_appearance("discard", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.set_response_appearance("save", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("save")
+        dialog.set_close_response("cancel")
+        dialog.connect("response", lambda _d, choice: self.answer(choice))
+        # Through answer(), like the consent dialog, so win.consent answers it too.
+        self.consent = Consent(dialog, {"save": self.save_and_close, "discard": self.discard_and_close})
+        dialog.present(self)
+        return True
+
+    def save_and_close(self):
+        self.save()
+        if not self.model.dirty and self.consent is None:  # saved, and no dialog asks for the require
+            self.destroy()
+
+    def discard_and_close(self):
+        self.model.discard()
+        self.destroy()
+
+    # ── hyprland.lua and the require ─────────────────────────────────────
+
+    def show_where(self):
+        self.where_label.set_label(f"Config: {self.entry}  ·  Settings file: {self.path}")
+        self.where_label.set_tooltip_text(f"hyprland.lua: {self.how}")
+
+    def check_require(self):
+        """Find the require that loads the Settings file; a banner when it's missing or something comes after it."""
+        self.require = require_of(self.cat, self.entry, self.path)
+        self.require_banner.set_title(f"{self.entry.name} doesn't load the Settings file, so Hyprland doesn't use"
+                                      " what you save")
+        self.require_banner.set_revealed(self.require is None and self.path.exists())
+        after = self.require is not None and bool(self.require.after)
+        if after:
+            self.after_banner.set_title("Your config sets threecol settings or binds after the line that loads the"
+                                        f" Settings file, so they win over Save: {self.require.named_after()}")
+        self.after_banner.set_revealed(after)
+
+    def ask_to_add(self):
+        line = config_locate.require_line(self.entry, self.path)
+        why = config_locate.cant_edit(self.entry)
+        body = (f"Hyprland loads the Settings file through one line at the end of {self.entry.resolve()}:\n\n"
+                f"{config_locate.MARKER}\n{line}\n\n")
+        body += config_locate.consent_note("add", why, self.state)
+        self.ask("Load the Settings file from your config?", body, f"{config_locate.MARKER}\n{line}",
+                 None if why else self.add_require)
+
+    def add_require(self):
+        try:
+            backup = config_locate.add_require(self.entry, self.path, self.state)
+        except (OSError, ValueError) as e:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't add the line: {_why(e)}",
+                                            timeout=0))
+            return
+        self.check_require()
+        self.toasts.add_toast(Adw.Toast(title=f"Added the line to {self.entry.name}; the old file is in {backup}"))
+
+    def ask(self, heading, body, text, act, act_label="Add it for me", copy=None):
+        """The consent dialog: Add it for me (act; None when the app can't) or Copy line (text).
+
+        Copy line runs `copy` first, when given, and copies the line only once it returns True.
+        """
+        self.consent = consent_dialog(heading, body, act, act_label, self.answer)
+        self.consent.choices["copy"] = lambda: (copy is None or copy()) and self.copy(text)
+        self.consent.dialog.present(self)
+
+    def answer(self, choice):
+        if self.consent is not None:
+            consent, self.consent = self.consent, None
+            consent.answer(choice)
+
+    def copy(self, text, toast="Copied the line"):
+        self.get_clipboard().set(text)
+        self.toasts.add_toast(Adw.Toast(title=toast))
+
+    def choose_settings_place(self):
+        lua = Gtk.FileFilter(name="Lua files")
+        lua.add_pattern("*.lua")
+        dialog = Gtk.FileDialog(title=f"Move the Settings file, under {self.entry.parent}",
+                                initial_folder=Gio.File.new_for_path(str(self.path.parent)),
+                                initial_name=self.path.name, default_filter=lua)
+
+        def chosen(dialog, result):
+            try:
+                file = dialog.save_finish(result)
+            except GLib.Error:
+                return
+            if file is not None and file.get_path():
+                self.move_settings(Path(file.get_path()))
+
+        dialog.save(self, None, chosen)
+
+    def move_settings(self, new: Path):
+        """Move the Settings file under hyprland.lua's folder; its require is rewritten with consent."""
+        new = new.absolute()
+        problem = config_locate.place_problem(self.entry, new)
+        if problem:
+            self.toasts.add_toast(Adw.Toast(title=f"Can't put the Settings file there. {problem}.", timeout=0))
+            return
+        if new == self.path:
+            return
+        self.check_require()
+        if self.require is None:
+            self.settings_moved(new, None)  # nothing loads it yet: Save asks for the line
+            return
+        line = config_locate.require_line(self.entry, new)
+        why = config_locate.cant_edit(self.require.file)
+        body = f"The line on {self.require.where} that loads it becomes:\n\n{line}\n\n"
+        body += config_locate.consent_note("change", why, self.state, self.require.file.resolve())
+        body += f" Copy line writes the Settings file to {new} too, and keeps {self.path.name} until the line changes."
+        require = self.require
+        self.ask(f"Move the Settings file to {new.name}?", body, line,
+                 None if why else lambda: self.settings_moved(new, require),
+                 copy=lambda: self.settings_moved(new, require, edit=False))
+
+    def settings_moved(self, new, require, edit=True) -> bool:
+        """Move the Settings file to `new`; with `edit` False (Copy line) its require is the user's to change."""
+        try:
+            config_locate.move_settings(self.entry, self.path, new, require, self.state, edit=edit)
+        except (OSError, ValueError) as e:
+            self.toasts.add_toast(Adw.Toast(title=f"Couldn't move it: {_why(e)}",
+                                            timeout=0))
+            return False
+        self.path = new
+        self.watch_file()
+        self.show_where()
+        self.check_require()
+        if edit:  # else the Copied the line toast follows
+            self.toasts.add_toast(Adw.Toast(title=f"Moved the Settings file to {new}"))
+        return True
+
+
+def settings_file_of(cat, entry: Path) -> Path:
+    """The Settings file `entry` and the files it requires use: the window's and --uninstall's."""
+    return config_locate.settings_file_in(entry, lua_import.read(cat, entry))
+
+
+def require_of(cat, entry: Path, settings: Path):
+    """The config_locate.Require in `entry` and its files that loads `settings`; None if none does."""
+    return config_locate.find_require(lua_import.read(cat, entry, skip=settings), settings)
+
+
+def _installed_copy() -> bool:
+    """This app runs from the install installer.Places names, not from a clone."""
+    where = installer.Places(os.environ)
+    return installer.installed(where) and where.share.resolve() == HERE
+
+
+@dataclass
+class Consent:
+    """A dialog that shows, and what each of its responses does."""
+    dialog: Adw.AlertDialog
+    choices: dict  # response -> what it does
+
+    def answer(self, choice: str):
+        self.dialog.force_close()
+        if choice in self.choices:
+            self.choices[choice]()
+
+
+def consent_dialog(heading, body, act, act_label, answer) -> Consent:
+    """An Adw.AlertDialog with Not now, Copy line and, when `act` isn't None, `act_label`.
+
+    Its choices leave out "copy" (the caller's). Every response goes through
+    `answer(response)`, which is also what the consent action calls for the
+    live checks.
+    """
+    dialog = Adw.AlertDialog(heading=heading, body=body)
+    dialog.add_response("cancel", "Not now")
+    dialog.add_response("copy", "Copy line")
+    choices = {}
+    if act is not None:
+        dialog.add_response("add", act_label)
+        dialog.set_response_appearance("add", Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response("add")
+        choices["add"] = act
+    dialog.set_close_response("cancel")
+    dialog.connect("response", lambda _d, choice: answer(choice))
+    return Consent(dialog, choices)
+
+
+def remove_line_dialog(require, state, answer, removed, failed) -> Consent:
+    """The consent dialog that offers to remove the require on uninstall (#96)."""
+    why = config_locate.cant_edit(require.file)
+    body = (f"{require.where} loads the Settings file, which stays, with:\n\n{config_locate.MARKER}\n"
+            f"{require.call}\n\nWhile it is there Hyprland keeps applying the app's settings, and"
+            " deleting the Settings file would stop Hyprland reading the rest of your config. ")
+    body += config_locate.consent_note("remove", why, state)
+
+    def remove():
+        try:
+            removed(config_locate.remove_require(require, state))
+        except (OSError, ValueError) as e:
+            failed(f"Couldn't remove the line: {_why(e)}")
+    return consent_dialog("Remove the line that loads the Settings file?", body, None if why else remove,
+                          "Remove it for me", answer)
+
+
+class Uninstaller(Adw.Application):
+    """threecol-settings --uninstall's consent dialog, in a window of its own."""
+
+    def __init__(self, require, state):
+        super().__init__(application_id=APP_ID + ".Uninstall", flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+        self.require, self.state = require, state
+        self.consent = None  # the Consent while its dialog shows
+        self.asked = False  # it showed: a second activation doesn't show it again
+        self.copied = False
+        # Its responses, also on D-Bus for the live checks (README § Dialogs).
+        answer = Gio.SimpleAction.new("consent", GLib.VariantType.new("s"))
+        answer.connect("activate", lambda _a, choice: self.answer(choice.get_string()))
+        self.add_action(answer)
+
+    def do_activate(self):
+        if self.asked:
+            return
+        self.asked = True
+        self.hold()
+        line = self.require.call
+        self.consent = remove_line_dialog(self.require, self.state, self.answer,
+                                          lambda backup: print(f"Removed the line; the old file is in {backup}"),
+                                          lambda why: print(why, file=sys.stderr))
+        self.consent.choices["copy"] = lambda: self.copy(line)
+        self.consent.dialog.present(None)
+
+    def answer(self, choice):
+        if self.consent is None:
+            return
+        consent, self.consent = self.consent, None
+        consent.answer(choice)
+        if not self.copied:
+            self.release()
+
+    def copy(self, line):
+        """Copy the line, and stay until something else takes the clipboard (Wayland's copy lives in its owner)."""
+        clipboard = Gdk.Display.get_default().get_clipboard()
+        clipboard.set(line)
+        print(f"Copied {line}: remove it from {self.require.where} by hand")
+        self.copied = True
+        clipboard.connect("changed", lambda c: None if c.is_local() else self.release())
+        GLib.timeout_add_seconds(120, lambda: self.release() or False)
+
+
+def uninstall(environ, config: str | None = None) -> int:
+    """threecol-settings --uninstall [--config PATH]: remove the installed app, then offer to remove the require."""
+    where = installer.Places(environ)
+    if not installer.installed(where):
+        print(f"threecol-settings isn't installed in {where.share}: nothing to remove", file=sys.stderr)
+        return 1
+    settings, require = None, None
+    located = config_locate.locate(config, environ)
+    if located.entry is not None and located.entry.exists():
+        cat = catalogue.load()
+        settings = settings_file_of(cat, located.entry)
+        require = require_of(cat, located.entry, settings)
+    removed = installer.uninstall(where)
+    print(f"Uninstalled the Settings app: removed {len(removed)} files.")
+    print(installer.left_behind(settings, require), flush=True)
+    if require is None:
+        return 0
+    if environ.get("WAYLAND_DISPLAY") or environ.get("DISPLAY"):
+        Uninstaller(require, config_locate.state_dir(environ)).run([sys.argv[0]])
+    else:
+        print("No display to show the consent dialog on, so your config is unchanged: remove the line by hand.")
+    return 0
+
+
+def _why(e: Exception) -> str:
+    """An error as a toast says it: an OSError's strerror ("Permission denied"), else its message."""
+    return getattr(e, "strerror", None) or str(e)
+
+
+def _not_applied(value) -> str:
+    return f"Saved as {text_of(value)}, not applied until you update"
 
 
 def _key(entry):
@@ -967,13 +1729,27 @@ def _key(entry):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="threecol-settings", description="Settings for the threecol layout")
     parser.add_argument("--config", metavar="PATH",
-                        help="the hyprland.lua to import from, whose folder holds the Settings file")
+                        help="the hyprland.lua to use instead of the running Hyprland's")
     parser.add_argument("--select", metavar="NAME", help="open on this setting, such as left_rows")
+    parser.add_argument("--uninstall", action="store_true",
+                        help="remove the installed app; the Settings file stays, and the app offers to remove"
+                             " the line that loads it")
     args = parser.parse_args(argv)
     GLib.set_prgname("threecol-settings")
     GLib.set_application_name(TITLE)
-    return App(config_path(args.config, os.environ), settings_path(args.config, os.environ),
-               args.select).run([sys.argv[0]])
+    if args.uninstall:
+        return uninstall(os.environ, args.config)
+    return App(config_locate.locate(args.config, os.environ), args.select).run([sys.argv[0]])
+
+
+def _confirmed(entry: Path, how: str) -> str:
+    """`how`, with what Hyprland's own package.path says about hyprland.lua's folder."""
+    folder = config_locate.config_folder(hypr.package_path())
+    if folder is None:
+        return how
+    if folder.resolve() == entry.parent.resolve():
+        return how + ", confirmed by Hyprland"
+    return how + f"; but the running Hyprland loads its config from {folder}"
 
 
 if __name__ == "__main__":

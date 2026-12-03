@@ -231,3 +231,107 @@ A probe for the dialogs: a bare libadwaita app opening an `Adw.Dialog` or an `Ad
 A probe for `hl.unbind`: after `hl.bind("SUPER + K", …)`, `hl.unbind` with `super + k`, `SUPER+K` or `SUPER + k` removes it; `MOD4 + K` doesn't, nor `SHIFT + SUPER + K` for a bind on `SUPER + SHIFT + K`. It ignores case and spaces, not modifier names or order, as `keys.key_string` says.
 
 Also rerun, all PASS: `live109.py` 3/3, `live110.py` 5/5, `live111.py` 3/3, `live112.py` 2/2, `live117.py` 3/3, `live118.py` 2/2 (the new `widths.gif` included), `live108.py` 3/3, `live105.py` 6/6.
+
+## #113: finding hyprland.lua and adding the require (2026-12-03)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from branch `ticket/113` (on `settings-app-103-rest`), `live113.py all`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `finds_the_running_config` | No `--config`: "Config: …/nest/hyprland.lua · Settings file: …/nest/threecol-settings.lua", found from the nested instance's `/proc/<pid>/cmdline` (`--config …/nest/hyprland.lua`) | PASS |
+| `written_first_then_loaded_and_watched` | First Save: the Settings file exists and `hyprland.lua` is unchanged while the consent dialog shows; **Add it for me** appends the marker and `require("threecol-settings")` last, same inode, after a backup in `nest/state/threecol-settings/`; `left_width` is 0.3 after the reload, no config errors; writing 0.35 into the Settings file reloads by itself | PASS |
+| `no_errors_before_threecol_loads` | With the line in place and threecol unloaded (as when Hyprland first runs the config, before it loads plugins): no config errors; loaded again: 0.3 and no errors | PASS |
+| `missing_line_banner` | The line taken out: the banner on start; its **Add the line…** opens the dialog; Add puts the line back and the banner goes | PASS |
+| `warns_about_settings_after_the_line` | `hl.config` setting `right_width` after the line: the warning names `hyprland.lua:<line>` | PASS |
+| `only_copy_when_it_cant_be_written` | `hyprland.lua` mode 0444: Add isn't a response, the file stays as it was | PASS |
+| `move_rewrites_the_require` | Moving to `app/threecol.lua`: nothing changes before the consent; after it the line reads `require("app.threecol")`, same inode, the old file is gone, no config errors, 0.3 still applied, and the next start shows the new path | PASS |
+
+**Found (and fixed):** the Settings file's `pcall(hl.config, { plugin = { threecol = … } })` lists an `unknown config key` per setting whenever threecol isn't loaded, and Hyprland runs the config once before it loads any plugin (`hl.plugin.load` and hyprpm both load after the config's first run, then reload). So the error overlay would show on every start until threecol loads. Probed in the nested instance: `hl.get_config("plugin.threecol.left_width")` (and its `:` form) gives 0.25 with threecol loaded and nil without, and an unknown option gives nil. The Settings file now wraps the `pcall` in `if hl.get_config("plugin.threecol.left_width") ~= nil then … end`: with threecol unloaded, 0 config errors over 3 s of polling, against an error on every poll with the bare `pcall`.
+
+Also rerun, all PASS: `live105.py` 6/6, `live111.py` 3/3, `live119.py gif_plays_in_inspector` (it now starts the app with `config_locate.locate`).
+
+
+## #114: Save applies, with reload and error sorting (2026-12-03)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from branch `ticket/114` (on `settings-app-103-rest`), `live98.py all` and `live114.py all`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `live98.py one_save_one_reload` | With `hyprland.lua` requiring the Settings file: one Save (`left_width` 0.31) gives exactly one `configreloaded>>` on socket2 over 4 s, and `left_width` is 0.31 | PASS |
+| `live98.py layout_opts_reach_a_live_workspace` | Left Row limit 0 saved for workspace 3: T2 moves from Left to Right of Master with no `hyprctl reload` | PASS |
+| `live114.py saved_once_reloaded` | A clean Save: the **Saved** toast within the 3 s wait, no banner | PASS |
+| `live114.py settings_file_errors_and_restore` | An override for workspace 7, which `extra.lua`'s wrapped `hl.workspace_rule` refuses: "Save caused 1 error in the Settings file (line …)", no yellow banner, no Saved toast; **Restore previous save** writes the earlier file back byte for byte, Hyprland lists no errors, the banner goes, Workspace 7 is gone and the header says Saved | PASS |
+| `live114.py new_errors_elsewhere_and_old_ones` | An error in `extra.lua:1` from before Save and one at `extra.lua:2` that appears with it: the yellow banner names `extra.lua:2` only, no red banner, and the menu holds **Hyprland config has errors (2)** | PASS |
+| `live114.py autoreload_off` | `misc.disable_autoreload`: "Saved, not applied yet", the "Autoreload is off" banner with **Copy command**, `left_width` not applied 2 s later; after `hyprctl reload` the header says Saved, the banner goes, 0.33 applied | PASS |
+| `live114.py hyprland_not_running` | Started without `HYPRLAND_INSTANCE_SIGNATURE`: "Saved. Takes effect the next time Hyprland starts", the file written | PASS |
+
+Probed in the nested instance: `hyprctl -j configerrors` names a file as `<path>:<line>:`, after `require("<module>"): ` for an error raised in a required file, and Lua cuts a long path to `...<its end>`; a syntax error in a required file is two entries, both naming the file. `misc:disable_autoreload` reads as `{"bool": …}`. `hyprctl dispatch` empties the error list, as `hyprctl eval` does, so `live114.py` reloads once after starting the app.
+
+**Found (and fixed):** #113's `Window.moved(new, require)` hid the clash toast's `moved(move)`, so a combo taken from another target raised a TypeError and showed no "taken from · Undo" toast (`live110.py` 2/5). Renamed to `settings_moved`.
+
+Also rerun, all PASS: `live110.py` 5/5, `live113.py` 7/7, `live105.py` 6/6, `live106.py` 4/4, `live108.py` 3/3, `live111.py` 3/3, `live112.py` 2/2.
+
+
+## #115: history, Undo Save, Discard, closing and outside edits (2026-12-03)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from branch `ticket/115` (on `settings-app-103-rest`), `live115.py all`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `undo_save_and_restore_come_in_unsaved` | Two Saves keep the defaults and then the 0.32 file in `nest/state/threecol-settings/history`; the Save toast has **Undo Save**; Undo Save brings 0.32 back as "Unsaved changes" and Restore of the oldest version brings 0.25, both leaving the 0.34 file on disk untouched | PASS |
+| `menu_has_discard_and_restore` | The menu lists **Discard changes** and **Restore earlier version…**; Discard turns 0.31 back to the saved 0.25 and the header to Saved | PASS |
+| `close_asks_with_unsaved_changes` | The header's Close with an unsaved change: a dialog; Cancel keeps the window and its change; Discard closes without writing; Save writes 0.33 and closes; with nothing unsaved it closes at once | PASS |
+| `autoreload_off_saved_closes_without_asking` | `misc.disable_autoreload`, "Saved, not applied yet": Close closes with no dialog | PASS |
+| `outside_edit_with_nothing_unsaved_reloads` | The file rewritten in place to 0.38: the app shows 0.38, Saved, the "changed outside the app; loaded it" toast, and keeps nothing in history | PASS |
+| `outside_edit_with_unsaved_changes_keep_mine` | 0.31 unsaved, the file rewritten to 0.37: the **Reload** / **Keep mine** bar; Keep mine keeps 0.31 unsaved; Save writes 0.31 and the newest history copy is the outside 0.37 file | PASS |
+| `outside_edit_with_unsaved_changes_reload` | 0.31 unsaved, the file rewritten to 0.36: Reload shows 0.36 and Saved | PASS |
+
+**Found (and fixed):** a separate Undo Save toast queued in front of Save's own toast, so "Saved" showed only after its 10 s and `live114.py saved_once_reloaded` failed. Undo Save is now the button of the toast that says how the Save went.
+
+Also rerun, all PASS: `live114.py` 5/5, `live113.py` 7/7, `live98.py` 2/2.
+
+
+## #116: older or missing plugin builds (2026-12-03)
+
+- Hyprland 0.57.2, commit `11cbc6c577b84ffb1edf4df3fc5b6128c3ae6947`, nested instance on the outer workspace 9.
+- The app from branch `ticket/116` (on `settings-app-103-rest`), `live116.py all`. The older build is threecol at `163eee8`, built outside the repo and passed in `LIVE116_OLD_SO`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `live116.py older_build_greys_out` | With the older build: "7 settings need a newer threecol" by Save, the Looping rows say "Needs a newer threecol", the `wrap.focus` inspector says "Your threecol build doesn't have this setting yet" with `hyprpm update` and "Saved as off, not applied until you update", its switch isn't sensitive, `left_width` is; a Save applies 0.31 and keeps `focus = false` and the `wrap = {` line commented out, with no config error | PASS |
+| `live116.py newer_build_brings_the_value_back` | Loading the newer build under the running app takes the count away (its reload reruns detection), the switch is sensitive, the header says "Saved; your threecol build changed, Save updates the file" and Save is on; the Save writes `focus = false` as a setting and `wrap:focus` reads false | PASS |
+| `live116.py check_again_and_after_save` | Through a `hyprctl` that hides threecol from `plugin list` while a flag file exists: the not-loaded banner stays 2 s after the flag goes (not polled), **Check again** takes it away, it stays away 2 s after the flag is back, and a Save's reload brings it back | PASS |
+| `live116.py threecol_not_loaded` | threecol unloaded: the not-loaded banner, no count, nothing greyed out; its **Check again** keeps it; loading threecol takes it away | PASS |
+| `live116.py hyprland_not_running` | Started without `HYPRLAND_INSTANCE_SIGNATURE`: "Hyprland isn't running: changes are saved and take effect the next time it starts" with **Check again**, nothing greyed out | PASS |
+
+Probed in the nested instance: `hyprctl plugin load` and `plugin unload` each give one `configreloaded>>` on socket2, so the app redetects when a build is swapped. `hyprctl getoption plugin:threecol:<missing>` prints `no such option`, with or without `-j`.
+
+**Found (and fixed):** builds before #81 have a bool `plugin:threecol:wrap`, so a `wrap = { }` table holding only commented-out lines gave "error setting 'plugin.threecol.wrap': boolean type requires a bool". A table whose settings the build all lacks is now commented out whole.
+
+Also rerun, all PASS: `live98.py` 2/2, `live114.py` 5/5, `live113.py` 7/7, `live105.py` 6/6, `live106.py` 4/4.
+
+## #120: install, update, uninstall (2026-12-03)
+
+- The app from branch `ticket/120` (on `settings-app-103-rest`), `live120.py all`, into a throwaway HOME (`nest/s120/home`). hyprpm itself isn't run (it writes `/var/cache/hyprpm` with sudo); its build steps are run as hyprpm 0.57.2 runs them, per `live97.py`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `live120.py refresh_only_when_installed` | `hyprpm.toml`'s steps in a fresh clone: the cmake steps build `build/threecol.so`, and the last step, `settings/install.sh --if-installed \|\| true`, leaves a clean HOME empty; after `install.sh`, a rebuild of a newer commit re-stamps that commit and copies its new module, nothing else changed | PASS |
+| `live120.py gone_offer_and_uninstall` | The installed app, threecol unloaded, a `hyprpm` that lists nothing: the banner says threecol "looks removed" with **Uninstall the app…**; listed again, **Check again** brings back the load step, and back again. **Uninstall** empties the HOME; the next dialog's **Remove it for me** takes out the marker and the `require`, the Settings file stays, the banner says the app is uninstalled, and a reload gives no config errors | PASS |
+| `live120.py installed_app_with_threecol_listed` | threecol unloaded but listed by `hyprpm`: the load-step banner with **Check again**, no offer | PASS |
+| `live120.py uninstall_command` | `threecol-settings --uninstall` in the nested instance: prints that the Settings file stays and the `require` to remove, empties the HOME, shows the consent dialog; its **Remove it for me** (`app.consent`) takes the line out, the Settings file stays, the command ends | PASS |
+
+## Review fixes for #103's second half (2026-12-03)
+
+- Hyprland 0.57.2, nested instance on the outer workspace 9. The app from branch `fix/review-103-rest` (on `settings-app-103-rest`), each file with `all`, `live116.py` with the build at `163eee8` in `LIVE116_OLD_SO`.
+
+| Check | Seen | Result |
+|---|---|---|
+| `live113.py move_with_copy_line_writes_the_new_file` | New (review S1): **Copy line** on a move to `app/threecol.lua` writes the moved file with the same text, leaves `hyprland.lua` and the old file (its `require` still loads it), no config errors; the app uses the new path and shows the missing-line banner | PASS |
+| `live114.py settings_file_errors_and_restore` | Now also (review S4): the Save that errors says "Saved, but Hyprland lists errors in the Settings file", with **Undo Save** | PASS |
+| `live120.py no_offer_with_hyprland_down` | New (review S3): the installed app started with no Hyprland to reach, a `hyprpm` that lists nothing: the Hyprland-down banner, no plugin-gone offer | PASS |
+
+Also rerun, all PASS: `live113.py` 8/8, `live114.py` 5/5, `live115.py` 7/7, `live116.py` 5/5, `live120.py` 5/5, `live98.py` 2/2.

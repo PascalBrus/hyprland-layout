@@ -14,4 +14,6 @@ output = "build/threecol.so"
 build = [
     "cmake -B build -DCMAKE_BUILD_TYPE=Release -DTHREECOL_TESTS=OFF",
     "cmake --build build -j",
+    # Refreshes the Settings app, only if it is installed (settings/README.md).
+    "settings/install.sh --if-installed || true",
 ]

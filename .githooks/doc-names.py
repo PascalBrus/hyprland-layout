@@ -11,7 +11,7 @@ import re
 import subprocess
 import sys
 
-DOCS = ["README.md", "CODING_STANDARDS.md", "GLOSSARY.md", "CLAUDE.md"]
+DOCS = ["README.md", "CODING_STANDARDS.md", "GLOSSARY.md", "CLAUDE.md", "settings/README.md"]
 
 # Hyprland's and git's names, which the docs cite but this code never uses.
 EXTERNAL = {"DwindleAlgorithm", "LuaBindingsDispatchers", "MonocleAlgorithm", "hooksPath"}

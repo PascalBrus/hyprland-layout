@@ -135,3 +135,28 @@ def test_a_config_reload_is_the_configreloaded_event():
     assert reloaded("configreloaded>>\n")
     assert not reloaded("workspace>>2")
     assert not reloaded("configreloadedx>>")
+
+
+# ── which threecol build runs (#101) ─────────────────────────────────────
+
+from hypr import threecol_in, threecol_in_hyprpm  # noqa: E402
+
+
+def test_threecol_is_loaded_when_the_plugin_list_names_it():
+    # As hyprctl -j plugin list gives it on 0.57.2.
+    assert threecol_in([{"name": "threecol", "author": "Pascal B.", "handle": "55fd14b7c060",
+                         "version": "0.1.0", "description": "A three-zone tiling layout"}])
+    assert not threecol_in([{"name": "hyprexpo", "version": "0.1"}])
+    assert not threecol_in([])
+    assert not threecol_in(None)  # no plugins, or no Hyprland: not a JSON list
+
+
+def test_hyprpm_list_names_threecol():
+    # As hyprpm list prints it on 0.57.2, colours and all.
+    listed = ("\x1b[0m\u2192\x1b[0m Repository threecol (by PascalBrus):\n  \u2502 Plugin threecol\n"
+              "  \u2514\u2500 enabled: \x1b[32mtrue\n\x1b[0m\n")
+    assert threecol_in_hyprpm(listed)
+    assert threecol_in_hyprpm(listed.replace("true", "false"))  # installed, only disabled
+    assert not threecol_in_hyprpm(listed.replace("Plugin threecol", "Plugin hyprexpo"))
+    assert not threecol_in_hyprpm("")
+    assert not threecol_in_hyprpm(None)  # no hyprpm

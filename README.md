@@ -39,29 +39,33 @@ threecol needs **Hyprland 0.57** with the Lua config.
 
 ## Install with hyprpm
 
-```sh
-hyprpm update
-hyprpm add https://github.com/PascalBrus/hyprland-layout
-hyprpm enable threecol
-```
+1. **Build and enable threecol** (required):
 
-hyprpm builds the plugin (CMake, a C++23 compiler and `pkg-config`; no GoogleTest needed) and pins the threecol commit that matches your Hyprland.
+   ```sh
+   hyprpm update
+   hyprpm add https://github.com/PascalBrus/hyprland-layout
+   hyprpm enable threecol
+   ```
 
-`hyprpm update` also builds Hyprland's headers from source, so it needs Hyprland's own build dependencies at the versions your Hyprland release asks for. An outdated one stops it with a CMake error. For example, 0.57.1 needs `hyprland-protocols` 0.8.0 or newer. Update the package it names and run `hyprpm update` again.
+   hyprpm builds the plugin (CMake, a C++23 compiler and `pkg-config`; no GoogleTest needed) and pins the threecol commit that matches your Hyprland.
 
-**Load it at start-up.** hyprpm doesn't load plugins on its own. Add this to your `hyprland.lua`:
+   `hyprpm update` also builds Hyprland's headers from source, so it needs Hyprland's own build dependencies at the versions your Hyprland release asks for. An outdated one stops it with a CMake error. For example, 0.57.1 needs `hyprland-protocols` 0.8.0 or newer. Update the package it names and run `hyprpm update` again.
 
-```lua
-hl.on("hyprland.start", function()
-    hl.exec_cmd("hyprpm reload")
-end)
-```
+2. **Load it at start-up** (required). hyprpm doesn't load plugins on its own. Add this to your `hyprland.lua`:
 
-If you use `hl.permission`, also allow hyprpm to load plugins:
+   ```lua
+   hl.on("hyprland.start", function()
+       hl.exec_cmd("hyprpm reload")
+   end)
+   ```
 
-```lua
-hl.permission("/usr/(bin|local/bin)/hyprpm", "plugin", "allow")
-```
+   If you use `hl.permission`, also allow hyprpm to load plugins:
+
+   ```lua
+   hl.permission("/usr/(bin|local/bin)/hyprpm", "plugin", "allow")
+   ```
+
+3. **Install the Settings app** (optional). `threecol-settings` is a window for the settings, workspace overrides and binds below, with a GIF of each. See [`settings/README.md`](settings/README.md) to install it.
 
 **The short dwindle fallback.** Hyprland reads your config before `hyprpm reload` has loaded threecol. Until it is loaded, workspaces that ask for `threecol` use dwindle. This lasts about a second at start-up. Once threecol loads, those workspaces switch to it, and any windows already open are placed in Fill order.
 
@@ -85,6 +89,24 @@ hl.plugin.load("/home/you/src/threecol/build/threecol.so")
 ```lua
 hl.plugin.load(os.getenv("HOME") .. "/src/threecol/build/threecol.so")
 ```
+
+## Updating
+
+```sh
+hyprpm update
+hyprpm reload
+```
+
+`hyprpm update` rebuilds threecol when there is a new commit for your Hyprland, and also updates the Settings app if you installed it (see [`settings/README.md`](settings/README.md#updating)). After a Hyprland update, see [After a Hyprland update](#after-a-hyprland-update). With a manual install, pull and rebuild.
+
+## Uninstalling
+
+```sh
+threecol-settings --uninstall
+hyprpm remove threecol
+```
+
+Uninstall the Settings app first, if you installed it: it offers to remove the line that loads its Settings file (see [`settings/README.md`](settings/README.md#uninstall)). Then remove the `hyprpm reload` lines from your `hyprland.lua`, and any threecol settings and binds you wrote there.
 
 ## Selecting the layout
 
@@ -663,7 +685,7 @@ For a new Hyprland release:
 3. Load the build on the live session and check that it works.
 4. If the plugin's version changed, bump it in both `CMakeLists.txt` (`project(… VERSION …)`) and `src/plugin/main.cpp` (`PLUGIN_INIT`'s return value).
 5. Commit and push.
-6. Add a `commit_pins` entry to `hyprpm.toml`: `["<Hyprland commit>", "<threecol commit>"]`, with a comment naming the Hyprland version. The Hyprland commit is the full hash from `hyprctl version`. The threecol commit is the one from step 5. A commit can't pin itself, so the pin is a commit of its own.
+6. Add a `commit_pins` entry to `hyprpm.toml`: `["<Hyprland commit>", "<threecol commit>"]`, with a comment naming the Hyprland version. The Hyprland commit is the full hash from `hyprctl version`. The threecol commit is the one from step 5. A commit can't pin itself, so the pin is a commit of its own. The pinned commit must contain `settings/install.sh` with `--if-installed`: hyprpm runs HEAD's build steps in the pinned tree, so without it the Settings app isn't refreshed on that Hyprland.
 7. Push again, then check that `hyprpm update` on a clean machine builds and loads it.
 
 ## License
