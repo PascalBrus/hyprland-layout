@@ -8,6 +8,8 @@ one workspace uses, and the rules between settings it had to apply.
 
     for w in warnings(values, overrides):  # every warning, each in its place
         w.scope                              # None: shown on the global control
+        w.where                              # (monitor, workspace) it happens on
+        describe(w, labels, names)           # "Workspace 3 on eDP-1: Left width ..."
         fix_label(w)                         # "Use 0.25 each"
         apply_fix(model, w)                  # sets it; the warning is gone
 
@@ -21,8 +23,10 @@ The rules run in the plugin's order, after layout_opts are merged:
 5. a Bounded Row limit is at most 1 / min_row_height (else capped).
 
 A warning belongs to a scope (`scope` is its key, model.Scope) exactly when
-the plugin names the workspace in it: its own layout_opts caused it.
-Otherwise it is global (`scope` is None). The values come in valid, as the Model
+the plugin names the workspace in it: its own layout_opts caused it. Under a
+monitor, the layout_opts are merged from several scopes, and the warning
+belongs to the strongest scope that set one of its settings; its fix sets
+the values there. Otherwise it is global (`scope` is None). The values come in valid, as the Model
 keeps them, so the plugin's checks of single values aren't ported.
 tests/resolve_cases.json is run against both, so they can't drift.
 """
@@ -116,9 +120,11 @@ def _places(overrides: dict) -> list[Scope]:
     return list(dict.fromkeys(places))
 
 
-def describe(warning: RuleWarning, labels: dict) -> str:
-    """The warning in the app's words, naming settings by their labels. The
-    plugin's own wording differs; only the values must match."""
+def describe(warning: RuleWarning, labels: dict, names: dict | None = None) -> str:
+    """The warning in the app's words, naming settings by their labels and a
+    monitor by its connector name (names: description -> DP-1; the
+    description where it has none). The plugin's own wording differs; only
+    the values must match."""
     found = dict(warning.found)
 
     def named(name):
@@ -138,9 +144,15 @@ def describe(warning: RuleWarning, labels: dict) -> str:
         text = f"{sides} leave{'' if ' and ' in sides else 's'} Master less than {named('min_master_width')}."
     else:
         text = f"{named(first)} doesn't fit {named('min_row_height')}."
-    if warning.scope is None:
+    if warning.where is None:
         return text
-    return f"{workspace_title(warning.scope[1])}: {text}"
+    monitor, workspace = warning.where
+    if monitor is None:
+        return f"{workspace_title(workspace)}: {text}"
+    monitor = (names or {}).get(monitor, monitor)
+    if workspace is None:
+        return f"On {monitor}: {text}"
+    return f"{workspace_title(workspace)} on {monitor}: {text}"
 
 
 def workspace_title(workspace: str) -> str:

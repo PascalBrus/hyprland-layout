@@ -5,7 +5,7 @@ import pytest
 
 from catalogue import load
 from model import Model
-from resolve import CENTRE_EQUAL_WIDTHS, MIN_MASTER_WIDTH, MIN_WIDTH, apply_fix, describe, fix_label, resolve, warnings
+from resolve import CENTRE_EQUAL_WIDTHS, CENTRE_NEEDS_SIDES, MIN_MASTER_WIDTH, MIN_WIDTH, apply_fix, describe, fix_label, resolve, warnings
 
 CAT = load()
 CASES = json.loads((Path(__file__).parents[2] / "tests" / "resolve_cases.json").read_text())["cases"]
@@ -78,6 +78,26 @@ def test_a_workspace_fine_everywhere_that_clashes_on_one_monitor_goes_to_the_mon
     assert dict(found[0].found) == {"left_width": 0.5, "right_width": 0.4, "min_master_width": 0.2}
 
 
+def test_a_monitor_workspace_override_is_the_strongest_scope():
+    found = warnings(_defaults(centre_master=False), {
+        (None, "3"): {"left_width": 0.5}, (LAPTOP, None): {"right_width": 0.2}, (LAPTOP, "3"): {"right_width": 0.4}})
+
+    assert [(w.rule, w.scope, w.where) for w in found] == [(MIN_MASTER_WIDTH, (LAPTOP, "3"), (LAPTOP, "3"))]
+
+
+def test_a_workspace_clash_a_monitor_repeats_counts_once():
+    found = warnings(_defaults(), {(None, "3"): {"left_rows": 0}, (LAPTOP, None): {"fill_first": "right"}})
+
+    assert [(w.rule, w.scope, w.where) for w in found] == [(CENTRE_NEEDS_SIDES, (None, "3"), (None, "3"))]
+
+
+def test_a_monitor_clash_on_every_workspace_counts_once():
+    found = warnings(_defaults(), {(None, "2"): {"fill_first": "right"}, (None, "3"): {"right_rows": 2},
+                                   (LAPTOP, None): {"left_rows": 0}})
+
+    assert [(w.rule, w.scope, w.where) for w in found] == [(CENTRE_NEEDS_SIDES, (LAPTOP, None), (LAPTOP, None))]
+
+
 # ── the one-click fix ──
 
 def _model_warnings(m):
@@ -106,6 +126,17 @@ def test_a_workspace_fix_sets_its_override_and_leaves_the_globals():
     assert m.value("min_width") == 0.3 and m.value("left_width") == 0.3
     assert _model_warnings(m) == []
     assert fix_label(w) == "Use 0.3"
+
+
+def test_a_monitor_fix_sets_the_monitor_override_and_leaves_the_workspace_override():
+    m = Model(CAT, {"centre_master": False}, {(None, "3"): {"left_width": 0.5}, (LAPTOP, None): {"right_width": 0.4}})
+    [w] = _model_warnings(m)
+
+    apply_fix(m, w)
+
+    assert (m.override((LAPTOP, None), "left_width"), m.override((LAPTOP, None), "right_width")) == (0.4444, 0.3555)
+    assert m.override((None, "3"), "left_width") == 0.5
+    assert _model_warnings(m) == []
 
 
 def test_a_shrink_fix_rounds_down_so_the_warning_clears():
@@ -154,3 +185,17 @@ def test_a_warning_names_its_settings_by_label(values, overrides, text):
     [w] = _model_warnings(m)
 
     assert describe(w, LABELS) == text
+
+
+@pytest.mark.parametrize("overrides, names, text", [
+    ({(None, "3"): {"left_width": 0.5}, (LAPTOP, None): {"right_width": 0.4}}, {LAPTOP: "eDP-1"},
+     "Workspace 3 on eDP-1: Left width and Right width leave Master less than Smallest Master width 0.2."),
+    ({(LAPTOP, None): {"left_width": 0.5, "right_width": 0.4}}, {LAPTOP: "eDP-1"},
+     "On eDP-1: Left width and Right width leave Master less than Smallest Master width 0.2."),
+    ({(None, "name:web"): {"left_width": 0.5}, (LAPTOP, None): {"right_width": 0.4}}, {},
+     f"name:web on {LAPTOP}: Left width and Right width leave Master less than Smallest Master width 0.2."),
+])
+def test_a_warning_under_a_monitor_names_the_monitor_by_its_connector(overrides, names, text):
+    [w] = warnings(_defaults(centre_master=False), overrides)
+
+    assert describe(w, LABELS, names) == text
