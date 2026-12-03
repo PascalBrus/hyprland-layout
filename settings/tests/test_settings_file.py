@@ -279,6 +279,86 @@ def test_the_file_with_workspace_rules_is_valid_lua(tmp_path):
     subprocess.run(["luac", "-p", str(path)], check=True)
 
 
+# ---- Monitor overrides ----
+
+def test_monitor_overrides_come_after_the_workspace_overrides_sorted_by_description():
+    lua = write(CAT, {}, {
+        ("LG Electronics LG ULTRAWIDE 0x1", None): {"left_width": 0.3},
+        (None, "2"): {"left_rows": 2},
+        ("BOE 0x0BCA", None): {"left_rows": 0, "fill_first": "right"},
+        (None, "name:web"): {"centre_master": False},
+    })
+
+    assert lua == CONFIG_EMPTY + """
+hl.workspace_rule({
+    workspace = "2",
+    layout_opts = {
+        left_rows = 2,
+    },
+})
+
+hl.workspace_rule({
+    workspace = "name:web",
+    layout_opts = {
+        centre_master = false,
+    },
+})
+
+hl.workspace_rule({
+    workspace = "m[desc:BOE 0x0BCA]",
+    layout_opts = {
+        left_rows = 0,
+        fill_first = "right",
+    },
+})
+
+hl.workspace_rule({
+    workspace = "m[desc:LG Electronics LG ULTRAWIDE 0x1]",
+    layout_opts = {
+        left_width = 0.3,
+    },
+})
+"""
+
+
+def test_a_monitor_with_no_overrides_left_is_dropped():
+    assert write(CAT, {}, {("BOE 0x0BCA", None): {}}) == CONFIG_EMPTY
+
+
+def test_a_monitor_override_the_build_lacks_is_written_as_a_commented_out_line_and_reads_back():
+    overrides = {("BOE 0x0BCA", None): {"left_rows": 2, "centre_master": False}}
+    lua = write(CAT, {}, overrides, missing={"centre_master"})
+
+    assert lua == CONFIG_EMPTY + """
+hl.workspace_rule({
+    workspace = "m[desc:BOE 0x0BCA]",
+    layout_opts = {
+        left_rows = 2,
+        -- threecol-settings: needs newer threecol: centre_master = false,
+    },
+})
+"""
+    assert read_overrides(CAT, lua) == overrides
+    assert needs_newer(CAT, lua) == {"centre_master"}
+
+
+def test_monitor_overrides_read_back_from_the_file():
+    overrides = {
+        (None, "2"): {"left_rows": 2},
+        ("BOE 0x0BCA", None): {"left_rows": 0, "fill_first": "right"},
+        ('Dell "U2720Q" \\ 0x1', None): {"left_width": 0.3, "centre_master": False},
+    }
+
+    assert read_overrides(CAT, write(CAT, {}, overrides)) == overrides
+
+
+def test_a_workspace_rule_that_isnt_a_whole_monitor_selector_reads_back_as_a_workspace_override():
+    overrides = {(None, "m[desc:A] x"): {"left_rows": 1}, (None, "m[eDP-1]"): {"left_rows": 2},
+                 (None, "r[1-3] m[desc:A]"): {"left_rows": 3}}
+
+    assert read_overrides(CAT, write(CAT, {}, overrides)) == overrides
+
+
 # ---- binds ----
 
 FOCUS_LEFT = 'hl.dsp.focus({ direction = "left" })'
