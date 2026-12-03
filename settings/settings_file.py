@@ -23,8 +23,10 @@ hl.workspace_rule per Workspace override, scope (None, workspace): the
 user's exact workspace string and layout_opts, nothing else, so Hyprland merges it field by field
 with the user's own rule for that string. Then one per Monitor override,
 scope (description, None), as workspace "m[desc:<description>]", sorted by
-description so the file doesn't churn: Hyprland merges every matching rule
-in config order, so the later Monitor override wins (ADR 0002). Rules hold
+description so the file doesn't churn. Then one per Monitor workspace
+override, scope (description, N), as workspace "r[N-N] m[desc:<description>]",
+sorted by description then workspace number. Hyprland merges every matching
+rule in config order, so the later, stronger scope wins (ADR 0002). Rules hold
 layout_opts only, never monitor or layout. A setting the running threecol
 build lacks (`missing`, #101) is written, globally and in layout_opts, as a
 NEEDS_NEWER comment line holding its value, which read() and
@@ -173,31 +175,34 @@ def _write_config(cat: Catalogue, values: dict, overrides: dict | None, always, 
     ])
 
 
-def _selector(scope) -> str | None:
-    """The workspace string of the rule that writes `scope`, or None for a scope not written yet."""
+def _selector(scope) -> str:
+    """The workspace string of the rule that writes `scope`."""
     monitor, workspace = scope
     if monitor is None:
         return workspace
     if workspace is None:
         return f"m[desc:{monitor}]"
-    return None  # Monitor workspace overrides: #128
+    return f"r[{workspace}-{workspace}] m[desc:{monitor}]"
 
 
-_MONITOR = re.compile(r"m\[desc:([^\]]*\S[^\]]*)\]")
+_MONITOR = re.compile(r"(?:r\[([1-9][0-9]*)-\1\] )?m\[desc:([^\]]*\S[^\]]*)\]")
 
 
 def _scope(selector: str):
     """The scope a rule's workspace string writes: the inverse of _selector."""
     if m := _MONITOR.fullmatch(selector):
-        return (m[1], None)
+        return (m[2], m[1])
     return (None, selector)
 
 
 def _in_file_order(overrides: dict) -> list:
-    """The scopes, weakest first: Workspace overrides as listed, then Monitor overrides by description."""
+    """The scopes, weakest first: Workspace overrides as listed, then Monitor overrides by description,
+    then Monitor workspace overrides by description and workspace number."""
     workspace = [s for s in overrides if s[0] is None]
     monitor = sorted((s for s in overrides if s[0] is not None and s[1] is None), key=lambda s: s[0])
-    return workspace + monitor
+    both = sorted((s for s in overrides if s[0] is not None and s[1] is not None),
+                  key=lambda s: (s[0], int(s[1])))
+    return workspace + monitor + both
 
 
 def _workspace_rules(cat: Catalogue, overrides: dict, missing: set) -> list[str]:
