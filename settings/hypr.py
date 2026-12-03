@@ -4,6 +4,7 @@
     layouts = hypr.layouts() # which layout a workspace string uses
     layouts.not_threecol("name:web")
     hypr.binds()             # hyprctl binds -j, for clashes.outside
+    hypr.monitors()          # every monitor Hyprland knows, disabled ones too (monitors.Monitor)
 
     hypr.running()               # a Hyprland session hyprctl can reach
     hypr.option("left_rows")     # plugin:threecol:left_rows's live value, or None
@@ -32,6 +33,7 @@ import subprocess
 
 import clashes
 import errors
+import monitors as _monitors
 
 
 def focus_window(pid: int) -> None:
@@ -181,6 +183,11 @@ def binds() -> list:
     """`hyprctl binds -j`: every bind Hyprland holds now; [] outside a Hyprland session."""
     found = _json("binds")
     return found if isinstance(found, list) else []
+
+
+def monitors() -> list[_monitors.Monitor]:
+    """`hyprctl monitors all -j`, which lists disabled monitors too; [] outside a Hyprland session."""
+    return _monitors.known(_json("monitors", "all"))
 
 
 class KeyGrab:
