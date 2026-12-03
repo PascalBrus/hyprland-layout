@@ -10,6 +10,7 @@ running Hyprland's config and the require come later (#103).
 """
 
 import os
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,6 +78,91 @@ def _same(path: Path) -> Path:
     return Path(path).resolve()
 
 
+# ── editing hyprland.lua, after the user's consent ─────────────────────────
+
+def require_line(entry: Path, settings: Path) -> str:
+    """The line that loads `settings` from `entry`: require("<module>").
+
+    The module is the Settings file's path under hyprland.lua's folder, so
+    Hyprland's package.path finds it. ValueError when no module name can
+    (place_problem says why).
+    """
+    problem = place_problem(entry, settings)
+    if problem:
+        raise ValueError(problem)
+    rel = Path(settings).absolute().relative_to(Path(entry).absolute().parent)
+    return f'require("{".".join(rel.with_suffix("").parts)}")'
+
+
+def place_problem(entry: Path, settings: Path) -> str | None:
+    """Why the Settings file can't be at `settings`; None if it can."""
+    folder = Path(entry).absolute().parent
+    try:
+        rel = Path(settings).absolute().relative_to(folder)
+    except ValueError:
+        return f"It must be under {folder}, the folder hyprland.lua is in"
+    if rel.suffix != ".lua":
+        return "Its name must end in .lua"
+    if any("." in part for part in rel.with_suffix("").parts):
+        return "A require can't name a file or folder with a dot in its name"
+    return None
+
+
+def cant_edit(entry: Path) -> str | None:
+    """Why the app can't add the line to `entry` itself; None if it can.
+
+    A symlink's target is what gets edited (a Nix store or root-owned file
+    can't be).
+    """
+    target = Path(entry).resolve()
+    if not target.is_file():
+        return f"{target} doesn't exist"
+    if not os.access(target, os.W_OK):
+        return f"{target} can't be written" + (" (a read-only file system)" if _read_only_fs(target) else "")
+    return None
+
+
+def _read_only_fs(path: Path) -> bool:
+    try:
+        return bool(os.statvfs(path).f_flag & os.ST_RDONLY)
+    except OSError:
+        return False
+
+
+def add_require(entry: Path, settings: Path, state: Path) -> Path:
+    """Append the marker and the require last to `entry`; returns the backup.
+
+    The symlink's target is edited in place (same inode, not
+    write-and-rename), after a backup in `state`. Write the Settings file
+    first: Hyprland reloads as soon as the line is there, and watches only a
+    file that existed when it loaded.
+    """
+    target = Path(entry).resolve()
+    text = target.read_text()
+    backup = _backup(target, text, state)
+    tail = "" if text.endswith("\n") or not text else "\n"
+    _write_in_place(target, f"{text}{tail}\n{MARKER}\n{require_line(entry, settings)}\n")
+    return backup
+
+
+def _backup(target: Path, text: str, state: Path) -> Path:
+    state.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = state / f"{target.name}.{stamp}"
+    n = 1
+    while backup.exists():
+        n += 1
+        backup = state / f"{target.name}.{stamp}-{n}"
+    backup.write_text(text)
+    return backup
+
+
+def _write_in_place(path: Path, text: str):
+    with open(path, "r+") as f:
+        f.write(text)
+        f.truncate()
+
+
 def hyprland_config(argv: list[str], environ, cwd: Path, etc_xdg=Path("/etc/xdg")) -> Path | None:
     """The hyprland.lua a Hyprland started with argv and environ in cwd uses; None if there is none.
 
@@ -89,7 +175,7 @@ def hyprland_config(argv: list[str], environ, cwd: Path, etc_xdg=Path("/etc/xdg"
     """
     for flag, value in zip(argv, argv[1:]):
         if flag in ("-c", "--config"):
-            return Path(cwd) / value
+            return (Path(cwd) / value).resolve()  # main.cpp: std::filesystem::canonical
     if environ.get("HYPRLAND_CONFIG"):
         return Path(cwd) / environ["HYPRLAND_CONFIG"]
     folders = []

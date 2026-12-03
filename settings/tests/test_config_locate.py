@@ -25,6 +25,13 @@ def test_a_relative_dash_c_is_taken_from_hyprlands_folder(tmp_path):
     assert hyprland_config(["Hyprland", "-c", "nest/hyprland.lua"], {}, tmp_path) == given
 
 
+def test_dash_c_is_followed_to_its_target_as_hyprland_does(tmp_path):
+    target = lua_file(tmp_path / "dots" / "hyprland.lua")
+    (tmp_path / "link.lua").symlink_to(target)
+
+    assert hyprland_config(["Hyprland", "-c", "link.lua"], {}, tmp_path) == target
+
+
 def test_hyprland_config_comes_second(tmp_path):
     named = lua_file(tmp_path / "named.lua")
     lua_file(tmp_path / "cfg" / "hypr" / "hyprland.lua")
