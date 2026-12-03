@@ -110,8 +110,9 @@ def changes(cat: Catalogue, before: str, after: str) -> str:
     changed, overrides, targets = m.changed_globals(), m.changed_overrides(), m.changed_targets()
     said = [f"{s.label} {text_of(old[s.name])} → {text_of(m.value(s.name))}"
             for s in cat.settings if s.name in changed]
-    said += [f"{s.label} on workspace {ws}" for ws in dict.fromkeys(w for w, _n in sorted(overrides))
-             for s in cat.settings if (ws, s.name) in overrides]
+    scopes = sorted({scope for scope, _n in overrides}, key=lambda s: (s[0] or "", s[1] or ""))
+    said += [f"{s.label} on workspace {scope[1]}" for scope in scopes
+             for s in cat.settings if (scope, s.name) in overrides]
     said += [f"{t.label} keys" for d in cat.dispatchers for t in d.targets if t.lua in targets]
     if not said:
         return "No setting changed"

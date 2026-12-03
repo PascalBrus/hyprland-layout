@@ -110,9 +110,9 @@ def test_workspace_rules_give_overrides_and_layouts(tmp_path):
     found = read(CAT, entry)
 
     overrides = {ws: {name: s.value for name, s in opts.items()} for ws, opts in found.overrides.items()}
-    assert overrides == {"2": {"left_rows": 2, "fill_first": "right"},
-                         "name:web": {"centre_master": False, "left_width": 0.3}}
-    assert found.overrides["2"]["left_rows"].where == "hyprland.lua:5"
+    assert overrides == {(None, "2"): {"left_rows": 2, "fill_first": "right"},
+                         (None, "name:web"): {"centre_master": False, "left_width": 0.3}}
+    assert found.overrides[(None, "2")]["left_rows"].where == "hyprland.lua:5"
     assert found.rules == [{"workspaceString": "2", "layout": "threecol"},
                            {"workspaceString": "5", "layout": "dwindle"}]
     assert found.couldnt == []
@@ -158,7 +158,7 @@ def test_what_it_cant_read_goes_to_couldnt_import_with_file_and_line(tmp_path):
     assert values(found)["left_width"].why == "2 is not a value left_width can take"
     assert values(found)["right_width"].why == "the result of get_width()"
     assert values(found)["min_width"] == 0.15
-    assert {ws: list(opts) for ws, opts in found.overrides.items()} == {"3": ["right_rows"]}
+    assert {ws: list(opts) for ws, opts in found.overrides.items()} == {(None, "3"): ["right_rows"]}
 
 
 def test_a_missing_hyprland_lua_is_listed_without_a_line(tmp_path):
