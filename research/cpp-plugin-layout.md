@@ -1,6 +1,6 @@
 # How does a C++ plugin provide a tiled layout in Hyprland 0.57?
 
-Research for [#12](https://github.com/PascalBrus/hyprland-layout/issues/12). Target: Hyprland **0.57.0** with the Lua config, as running here
+Research for [#12](https://github.com/PascalBrus/threecol/issues/12). Target: Hyprland **0.57.0** with the Lua config, as running here
 (`hyprctl version`: tag v0.57.0, commit `0aa6745f705f2c4b0a5004eb019ef76e5bbdb426`, ABI string
 `0aa6745f…_aq_0.15_hu_0.14_hg_0.5_hc_0.1_hlg_0.6`). The installed headers (`/usr/include/hyprland`, package `hyprland 0.57.0-1`)
 are from the same commit (`src/version.h:2`).

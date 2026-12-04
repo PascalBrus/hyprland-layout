@@ -7,7 +7,7 @@ import pytest
 
 SETTINGS = Path(__file__).resolve().parents[1]
 REPO = SETTINGS.parent
-LINK = re.compile(r"github\.com/PascalBrus/hyprland-layout(?:/blob/master/(settings/README\.md)|)#([\w-]+)")
+LINK = re.compile(r"github\.com/PascalBrus/threecol(?:/blob/master/(settings/README\.md)|)#([\w-]+)")
 
 
 def anchors(readme: Path) -> set[str]:

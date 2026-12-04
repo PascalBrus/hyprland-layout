@@ -20,8 +20,8 @@ The app needs Hyprland 0.57 with the Lua config and works best with threecol loa
 Install threecol with hyprpm first (see the [threecol README](../README.md#install-with-hyprpm)). Then, from a clone of this repository:
 
 ```sh
-git clone https://github.com/PascalBrus/hyprland-layout
-hyprland-layout/settings/install.sh
+git clone https://github.com/PascalBrus/threecol
+threecol/settings/install.sh
 ```
 
 `install.sh` installs for your user only, with no `sudo`. It copies these files:

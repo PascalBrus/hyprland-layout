@@ -45,9 +45,9 @@ APP_ID = installer.APP_ID
 HERE = Path(__file__).resolve().parent
 TITLE = "threecol settings"
 DOT = "●"
-AUTORELOAD_NOTE = "https://github.com/PascalBrus/hyprland-layout/blob/master/settings/README.md#autoreload-off"
-LOAD_STEP = "https://github.com/PascalBrus/hyprland-layout#install-with-hyprpm"
-UNINSTALL = "https://github.com/PascalBrus/hyprland-layout/blob/master/settings/README.md#uninstall"
+AUTORELOAD_NOTE = "https://github.com/PascalBrus/threecol/blob/master/settings/README.md#autoreload-off"
+LOAD_STEP = "https://github.com/PascalBrus/threecol#install-with-hyprpm"
+UNINSTALL = "https://github.com/PascalBrus/threecol/blob/master/settings/README.md#uninstall"
 NOT_LOADED = ("threecol isn't loaded: changes are saved but take effect once it is."
               f' Load it at start-up with <tt>hyprpm reload</tt>: <a href="{LOAD_STEP}">Install with hyprpm</a>')
 UPDATE = "hyprpm update"
@@ -1487,7 +1487,7 @@ class Window(Adw.ApplicationWindow):
             version=commit[:12] if commit else "not installed",
             comments=(f"Installed from threecol commit {commit}" if commit
                       else f"Running from {HERE}, not installed"),
-            website="https://github.com/PascalBrus/hyprland-layout", license_type=Gtk.License.BSD_3).present(self)
+            website="https://github.com/PascalBrus/threecol", license_type=Gtk.License.BSD_3).present(self)
 
     def _needs_newer(self, setting):
         """The inspector's note for a setting the build lacks: the update command and Check again."""

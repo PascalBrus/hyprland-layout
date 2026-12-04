@@ -1,6 +1,6 @@
 # How are Lua layouts and Lua config modules shared and installed?
 
-Research for [#3](https://github.com/PascalBrus/hyprland-layout/issues/3). Target: Hyprland 0.57.0 (`hyprctl version`: tag v0.57.0, commit `0aa6745f705f2c4b0a5004eb019ef76e5bbdb426`), using the Lua config.
+Research for [#3](https://github.com/PascalBrus/threecol/issues/3). Target: Hyprland 0.57.0 (`hyprctl version`: tag v0.57.0, commit `0aa6745f705f2c4b0a5004eb019ef76e5bbdb426`), using the Lua config.
 
 Source links:
 - `HL/…` means `https://github.com/hyprwm/Hyprland/blob/v0.57.0/…`, the exact commit installed here.
