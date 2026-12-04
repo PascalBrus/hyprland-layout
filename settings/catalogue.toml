@@ -2,7 +2,7 @@
 #
 # Read by settings/catalogue.py. .githooks/catalogue.py checks it against
 # src/plugin/Config.cpp, the defaults in src/core/Settings.hpp and
-# src/plugin/Config.hpp, and the README's "All settings" and Binds tables.
+# src/plugin/Config.hpp, and the README's "All settings" and Binds blocks.
 # The labels and descriptions are the app's own text; only the facts must
 # match the README.
 #
@@ -10,7 +10,7 @@
 # default, range (fractions and Row limits only), per_workspace, group,
 # label, description, gif.
 #
-# Dispatcher: readme (the first code name in its README row), table
+# Dispatcher: readme (its dispatcher line in the README's Binds blocks), table
 # (hyprland or threecol), group, binds / wrap (its switches, if any), label,
 # description, gif, and one Bind target per argument set: lua (exactly what
 # the Settings file writes), label and its default bind options. threecol

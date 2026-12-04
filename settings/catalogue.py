@@ -15,7 +15,7 @@ from pathlib import Path
 
 PATH = Path(__file__).with_name("catalogue.toml")
 
-# The README's two Binds tables: Hyprland dispatchers threecol changes, and
+# The README's two Binds sections: Hyprland dispatchers threecol changes, and
 # threecol dispatchers.
 TABLES = ("hyprland", "threecol")
 
@@ -51,8 +51,8 @@ class BindTarget:
 
 @dataclass(frozen=True)
 class Dispatcher:
-    readme: str  # the first code name in its README row
-    table: str  # its README Binds table: "hyprland" or "threecol"
+    readme: str  # its dispatcher line in the README's Binds blocks
+    table: str  # its README Binds section: "hyprland" or "threecol"
     group: str
     binds: str | None  # its binds.* switch
     wrap: str | None  # its wrap.* setting

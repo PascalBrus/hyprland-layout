@@ -91,17 +91,17 @@ def test_a_default_that_differs(tree, path, old, new, problem):
 
 
 @pytest.mark.parametrize("old, new, problems", [
-    ("| `step` | float | 0.05 | no |", "| `step` | float | 0.5 | no |",
+    ("step = 0.05,               -- float · global", "step = 0.5,                -- float · global",
      ["step: the README's All settings has default 0.5, the Catalogue 0.05"]),
-    ('| `fill_first` | `"left"` or `"right"` | `"left"` | yes |', '| `fill_first` | `"left"` or `"right"` | `"right"` | yes |',
+    ('fill_first = "left",       -- "left" or "right"', 'fill_first = "right",      -- "left" or "right"',
      ['fill_first: the README\'s All settings has default "right", the Catalogue "left"']),
-    ("| `persist` | bool | true | no |", "| `persist` | bool | true | yes |",
-     ["persist: the README's All settings says per workspace yes, the Catalogue no"]),
-    ("| `wrap.swap` | bool |", "| `wrap.swop` | bool |",
+    ("persist = true,            -- bool · global", "persist = true,            -- bool · per workspace",
+     ["persist: the README's All settings says per workspace, the Catalogue global"]),
+    ("loops the same way.\n                swap = true,", "loops the same way.\n                swop = true,",
      ["the README's All settings has wrap.swop, which the Catalogue doesn't list",
-      "the README's All settings has no row for wrap.swap"]),
+      "the README's All settings has no line for wrap.swap"]),
 ])
-def test_an_all_settings_row_that_differs(tree, old, new, problems):
+def test_an_all_settings_line_that_differs(tree, old, new, problems):
     edit(tree, "README.md", old, new)
 
     found = drift.problems(tree)
@@ -110,8 +110,8 @@ def test_an_all_settings_row_that_differs(tree, old, new, problems):
 
 
 def test_a_readme_dispatcher_missing_from_the_catalogue(tree):
-    edit(tree, "README.md", '| `hl.dsp.layout("reset")` |',
-         '| `hl.dsp.layout("swapsides")` | Swaps Left and Right |\n| `hl.dsp.layout("reset")` |')
+    edit(tree, "README.md", 'hl.dsp.layout("reset")\n',
+         'hl.dsp.layout("reset")\nhl.dsp.layout("swapsides")  -- Swaps Left and Right\n')
 
     assert ("the README's threecol dispatchers has hl.dsp.layout(\"swapsides\"), which the Catalogue doesn't list"
             in drift.problems(tree))
@@ -121,7 +121,7 @@ def test_a_catalogue_dispatcher_missing_from_the_readme(tree):
     edit(tree, "settings/catalogue.toml", "readme = 'hl.dsp.layout(\"reset\")'", "readme = 'hl.dsp.layout(\"clear\")'")
 
     found = drift.problems(tree)
-    assert "the Catalogue lists hl.dsp.layout(\"clear\"), which neither README Binds table has" in found
+    assert "the Catalogue lists hl.dsp.layout(\"clear\"), which neither README Binds section has" in found
     assert "the README's threecol dispatchers has hl.dsp.layout(\"reset\"), which the Catalogue doesn't list" in found
 
 
@@ -134,7 +134,7 @@ def test_a_dispatcher_in_the_other_table(tree):
 
 
 def test_a_switch_that_differs(tree):
-    edit(tree, "README.md", "| `binds.cycle_next` |\n", "| `binds.focus` |\n")
+    edit(tree, "README.md", "-- Switch: binds.cycle_next\n", "-- Switch: binds.focus\n")
 
     assert ("hl.dsp.window.cycle_next(): the README's switch is binds.focus, the Catalogue's binds.cycle_next"
             in drift.problems(tree))
@@ -171,23 +171,29 @@ def test_an_empty_gif_passes(tree):
     assert drift.problems(tree) == []
 
 
-def test_a_short_all_settings_row(tree):
-    edit(tree, "README.md", "| `persist` | bool | true | no | yes |", "| `persist` | bool | true |")
+def test_an_all_settings_line_without_its_comment(tree):
+    edit(tree, "README.md", "persist = true,            -- bool · global", "persist = true,")
 
-    assert "the README's All settings: the row for persist has 4 cells, not 6" in drift.problems(tree)
+    assert "the README's All settings has no line for persist" in drift.problems(tree)
+
+
+def test_an_all_settings_scope_that_is_unknown(tree):
+    edit(tree, "README.md", "persist = true,            -- bool · global", "persist = true,            -- bool · local")
+
+    assert "the README's All settings: persist has scope local, not per workspace or global" in drift.problems(tree)
 
 
 def test_an_all_settings_type_that_differs(tree):
-    edit(tree, "README.md", "| `step` | float |", "| `step` | bool |")
+    edit(tree, "README.md", "step = 0.05,               -- float", "step = 0.05,               -- bool")
 
     assert "step: the README's All settings has type bool, the Catalogue a fraction (float)" in drift.problems(tree)
 
 
-def test_a_dispatcher_row_listed_twice(tree):
-    edit(tree, "README.md", '| `hl.dsp.layout("reset")` |',
-         '| `hl.dsp.layout("focus l")` | Again |\n| `hl.dsp.layout("reset")` |')
+def test_a_dispatcher_listed_twice(tree):
+    edit(tree, "README.md", 'hl.dsp.layout("reset")\n',
+         'hl.dsp.layout("reset")\nhl.dsp.layout("focus l")  -- Again\n')
 
-    assert "the README's Binds tables list hl.dsp.layout(\"focus l\") twice" in drift.problems(tree)
+    assert "the README's Binds sections list hl.dsp.layout(\"focus l\") twice" in drift.problems(tree)
 
 
 def test_a_later_use_of_a_setting_keeps_its_kind(tree):

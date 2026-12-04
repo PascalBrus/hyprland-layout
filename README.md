@@ -142,21 +142,142 @@ Hyprland's behaviour below is cited at Hyprland 0.57.1 ([`acc1aa0b`](https://git
 
 ### Hyprland dispatchers threecol changes
 
-| Dispatcher | Hyprland's behaviour | threecol's behaviour | Switch, `true` by default |
-|---|---|---|---|
-| `hl.dsp.focus({ direction = "left" })`<br>`left` / `right` | Focuses the nearest window in that direction, which can be on another monitor ([`ConfigActions.cpp:465`][moveFocus], [`WindowQuery.cpp:49-257`][inDirection]), else the next monitor ([`:484-485`][monitorFallback]), else wraps: the window nearest the screen's far edge, unless `general:no_focus_fallback` ([`:487-534`][focusWrap]) | One step along the **Chain**, looping from one end to the other. With `wrap.focus = false`, at an end it does nothing ([edges](#edges), [looping](#looping)) | `binds.focus` |
-| `hl.dsp.focus({ direction = "up" })`<br>`up` / `down` | The same, up or down | The Row above or below, inside the same side zone, looping from the bottom Row to the top. With `wrap.focus = false`, on the top or bottom Row it does nothing. On Master and on a lone Row it does nothing | `binds.focus` |
-| `hl.dsp.window.swap({ direction = "left" })`<br>`left` / `right` / `up` / `down` | Swaps with the window focus would find in that direction, else does nothing ([`ConfigActions.cpp:583-586`][swapInDirection]) | Swaps with the window focus in that direction goes to, looping as focus does. With `wrap.swap = false`, at an end it does nothing. Where there is none, e.g. up or down on Master, it does nothing | `binds.swap` |
-| `hl.dsp.window.swap({ next = true })`<br>`next` / `prev` | Swaps with the next or previous window in Hyprland's window order, counted from the window it last swapped with ([`ConfigActions.cpp:747-759`][swapNext]) | Swaps with the next or previous window on the Chain, focus staying on the swapped one. It loops from one end of the Chain to the other; with `wrap.swap_next = false`, at an end it does nothing ([looping](#looping)) | `binds.swap_next` |
-| `hl.dsp.window.cycle_next()`<br>`{ next = false }` for previous, optional `tiled` / `floating` ([`LuaBindingsDispatchers.cpp:955-969`][cycleNextArgs]) | Focuses the next window in Hyprland's window order, floating ones too ([`ConfigActions.cpp:1794-1800`][cycleNext], [`WindowQuery.cpp:310-314`][cycleOrder]) | One step along the **Cycle**: the Chain, then the workspace's floating windows in Hyprland's window order, then back to the start of the Chain. From a tile or a floating window. It loops; with `wrap.cycle_next = false`, at either end of the Cycle it does nothing ([looping](#looping)). With only `tiled = true`, the Chain alone, and from a floating window Hyprland's. With only `floating = true`, Hyprland's. With both, the Cycle, as Hyprland reads both as neither ([`ConfigActions.cpp:1789-1792`][cycleNextFilter]) | `binds.cycle_next` |
-| `hl.dsp.window.move({ direction = "left" })`<br>`left` / `right` / `up` / `down` | Leaves the move to the layout ([`LayoutManager.cpp:136-147`][moveInDirection]) | Moves between Zones and Rows along the Chain: swaps only where there is no room. It loops: past one end of the Chain it comes in past the other, joining that side zone's far end as a new Row, swapping with the Row there if the zone is full, or with that side missing, going to Master. Up / down at a zone's edge swap with the Row at the other edge. With `wrap.move = false`, at an end it does nothing ([looping](#looping)) | none: Hyprland leaves it to the layout |
-| `hl.dsp.window.drag()`, as a mouse bind | Leaves the drop to the layout ([`DragController.cpp:311-314`][dragDrop], [`LayoutManager.cpp:32-43`][floatingMode]) | Drops onto another window to swap, onto the bottom quarter of a zone to add a Row, or into an empty zone. A highlight shows where it will land | none: Hyprland leaves it to the layout |
-| `hl.dsp.window.resize()`, as a mouse bind, and `hl.dsp.window.resize({ x = …, y = … })` | Leaves the resize to the layout ([`LayoutManager.cpp:63-82`][resizeTarget]) | **Drag resize** and **One-off resize**: moves the Dividers and Row edges. A One-off resize moves them by the amount, as a drag would: `x > 0` to the right and `y > 0` down, so it narrows a Right window, as the master layout does ([`MasterAlgorithm.cpp:351-353`][masterResize]) | none: Hyprland leaves it to the layout |
-| Focus after a window closes (not a dispatcher) | Asks the layout, with `input:focus_on_close = 0` ([`Window.cpp:1690-1697`][closeFocus]) | The window after it on the Chain, or before it if it was last | none: not a dispatcher |
-| `hl.dsp.layout("focusmaster")`<br>`auto` (default) / `master` / `previous` | Only the master layout knows it ([`MasterAlgorithm.cpp:594-640`][focusmaster]) | As in the master layout. From any other window, focuses Master. On Master, `auto` focuses the first window after Master in **Fill order**, `master` stays, and `previous` goes back to the window `focusmaster previous` came from (else as `auto`). Works from a floating window too | none |
-| `hl.dsp.layout("swapwithmaster")`<br>`auto` (default) / `master` / `child`, and `ignoremaster` | Only the master layout knows it ([`MasterAlgorithm.cpp:546-592`][swapwithmaster]) | As in the master layout. From another window, swaps it with Master (into a Hole, it moves there); focus stays on it, or with `child` goes to the old Master. On Master, swaps with the first window after Master in Fill order; focus stays on the old Master, or with `master` goes to the new one. `ignoremaster` does nothing on Master | none |
-| `hl.dsp.layout("cyclenext")`, `"cycleprev"`<br>optional `noloop` | Only the master and monocle layouts know them ([`MasterAlgorithm.cpp:641-654`][cyclenext], [`MonocleAlgorithm.cpp:192-197`][monocleCycle]) | Focuses the next or previous tile on the Chain, looping from one end to the other. With `wrap.cycle_next = false` or `noloop`, at an end it does nothing | none |
-| `hl.dsp.layout("swapnext")`, `"swapprev"`<br>optional `noloop` | Only the master layout knows them ([`MasterAlgorithm.cpp:655-688`][swapnextMsg]) | Swaps with the next or previous tile on the Chain, focus staying on the swapped one, looping from one end to the other. With `wrap.swap_next = false` or `noloop`, at an end it does nothing | none |
+Each block shows threecol's behaviour, with the `binds` switch (`true` by default) that gives the dispatcher back to Hyprland. The line under it is Hyprland's own behaviour.
+
+```lua
+-- One step along the Chain, looping from one end to the other.
+-- With wrap.focus = false, at an end it does nothing (see Edges, Looping).
+-- Switch: binds.focus
+hl.dsp.focus({ direction = "left" })  -- left / right
+```
+
+Hyprland: focuses the nearest window in that direction, which can be on another monitor ([`ConfigActions.cpp:465`][moveFocus], [`WindowQuery.cpp:49-257`][inDirection]), else the next monitor ([`:484-485`][monitorFallback]), else wraps: the window nearest the screen's far edge, unless `general:no_focus_fallback` ([`:487-534`][focusWrap]).
+
+```lua
+-- The Row above or below, inside the same side zone, looping from the
+-- bottom Row to the top. With wrap.focus = false, on the top or bottom Row
+-- it does nothing. On Master and on a lone Row it does nothing.
+-- Switch: binds.focus
+hl.dsp.focus({ direction = "up" })  -- up / down
+```
+
+Hyprland: the same as left / right, up or down.
+
+```lua
+-- Swaps with the window focus in that direction goes to, looping as focus
+-- does. With wrap.swap = false, at an end it does nothing. Where there is
+-- none, e.g. up or down on Master, it does nothing.
+-- Switch: binds.swap
+hl.dsp.window.swap({ direction = "left" })  -- left / right / up / down
+```
+
+Hyprland: swaps with the window focus would find in that direction, else does nothing ([`ConfigActions.cpp:583-586`][swapInDirection]).
+
+```lua
+-- Swaps with the next or previous window on the Chain, focus staying on
+-- the swapped one. It loops from one end of the Chain to the other; with
+-- wrap.swap_next = false, at an end it does nothing (see Looping).
+-- Switch: binds.swap_next
+hl.dsp.window.swap({ next = true })  -- next / prev
+```
+
+Hyprland: swaps with the next or previous window in Hyprland's window order, counted from the window it last swapped with ([`ConfigActions.cpp:747-759`][swapNext]).
+
+```lua
+-- One step along the Cycle: the Chain, then the workspace's floating
+-- windows in Hyprland's window order, then back to the start of the Chain.
+-- From a tile or a floating window. It loops; with wrap.cycle_next = false,
+-- at either end of the Cycle it does nothing (see Looping).
+--   only tiled = true:    the Chain alone; from a floating window, Hyprland's
+--   only floating = true: Hyprland's
+--   both:                 the Cycle, as Hyprland reads both as neither
+-- Switch: binds.cycle_next
+hl.dsp.window.cycle_next()  -- { next = false } for previous,
+                            -- optional tiled / floating
+```
+
+Hyprland: focuses the next window in Hyprland's window order, floating ones too ([`ConfigActions.cpp:1794-1800`][cycleNext], [`WindowQuery.cpp:310-314`][cycleOrder]). Arguments: [`LuaBindingsDispatchers.cpp:955-969`][cycleNextArgs]; both filters read as neither: [`ConfigActions.cpp:1789-1792`][cycleNextFilter].
+
+```lua
+-- Moves between Zones and Rows along the Chain: swaps only where there is
+-- no room. It loops: past one end of the Chain it comes in past the other,
+-- joining that side zone's far end as a new Row, swapping with the Row
+-- there if the zone is full, or with that side missing, going to Master.
+-- Up / down at a zone's edge swap with the Row at the other edge.
+-- With wrap.move = false, at an end it does nothing (see Looping).
+-- Switch: none, Hyprland leaves it to the layout
+hl.dsp.window.move({ direction = "left" })  -- left / right / up / down
+```
+
+Hyprland: leaves the move to the layout ([`LayoutManager.cpp:136-147`][moveInDirection]).
+
+```lua
+-- Drops onto another window to swap, onto the bottom quarter of a zone to
+-- add a Row, or into an empty zone. A highlight shows where it will land.
+-- Switch: none, Hyprland leaves it to the layout
+hl.dsp.window.drag()  -- as a mouse bind
+```
+
+Hyprland: leaves the drop to the layout ([`DragController.cpp:311-314`][dragDrop], [`LayoutManager.cpp:32-43`][floatingMode]).
+
+```lua
+-- Drag resize and One-off resize: moves the Dividers and Row edges.
+-- A One-off resize moves them by the amount, as a drag would: x > 0 to the
+-- right and y > 0 down, so it narrows a Right window, as the master layout
+-- does.
+-- Switch: none, Hyprland leaves it to the layout
+hl.dsp.window.resize()  -- as a mouse bind, or as a One-off resize:
+                        -- hl.dsp.window.resize({ x = …, y = … })
+```
+
+Hyprland: leaves the resize to the layout ([`LayoutManager.cpp:63-82`][resizeTarget]). The master layout's direction: [`MasterAlgorithm.cpp:351-353`][masterResize].
+
+```lua
+-- As in the master layout. From any other window, focuses Master.
+-- On Master:
+--   auto      focuses the first window after Master in Fill order
+--   master    stays
+--   previous  goes back to the window focusmaster previous came from
+--             (else as auto)
+-- Works from a floating window too.
+-- Switch: none
+hl.dsp.layout("focusmaster")  -- auto (default) / master / previous
+```
+
+Hyprland: only the master layout knows it ([`MasterAlgorithm.cpp:594-640`][focusmaster]).
+
+```lua
+-- As in the master layout. From another window, swaps it with Master
+-- (into a Hole, it moves there); focus stays on it, or with child goes to
+-- the old Master. On Master, swaps with the first window after Master in
+-- Fill order; focus stays on the old Master, or with master goes to the
+-- new one. ignoremaster does nothing on Master.
+-- Switch: none
+hl.dsp.layout("swapwithmaster")  -- auto (default) / master / child,
+                                 -- and ignoremaster
+```
+
+Hyprland: only the master layout knows it ([`MasterAlgorithm.cpp:546-592`][swapwithmaster]).
+
+```lua
+-- Focuses the next or previous tile on the Chain, looping from one end to
+-- the other. With wrap.cycle_next = false or noloop, at an end it does
+-- nothing.
+-- Switch: none
+hl.dsp.layout("cyclenext")  -- and "cycleprev"; optional noloop
+```
+
+Hyprland: only the master and monocle layouts know them ([`MasterAlgorithm.cpp:641-654`][cyclenext], [`MonocleAlgorithm.cpp:192-197`][monocleCycle]).
+
+```lua
+-- Swaps with the next or previous tile on the Chain, focus staying on the
+-- swapped one, looping from one end to the other. With
+-- wrap.swap_next = false or noloop, at an end it does nothing.
+-- Switch: none
+hl.dsp.layout("swapnext")  -- and "swapprev"; optional noloop
+```
+
+Hyprland: only the master layout knows them ([`MasterAlgorithm.cpp:655-688`][swapnextMsg]).
 
 Set a switch to `false` to get Hyprland's behaviour back for that dispatcher (see [Settings](#bind-switches)). Only dispatchers where Hyprland has a behaviour of its own have a switch: move, drop and resize are always threecol's, since Hyprland leaves them to the layout.
 
@@ -164,28 +285,58 @@ Set a switch to `false` to get Hyprland's behaviour back for that dispatcher (se
 - **Hooks.** Hyprland never asks threecol about direction focus, the swap partner or `cycle_next`: it picks the window itself ([`ConfigActions.cpp:465`][moveFocus], [`:583-586`][swapInDirection], [`:747-759`][swapNext], [`:1794-1800`][cycleNext]), and only the master and monocle layouts get `cycle_next({ tiled = true })` as `layout("cyclenext")` ([`:1770-1784`][cycleNextLayouts]). So threecol hooks four Hyprland functions to change them (see [ADR 0001](docs/adr/0001-hook-hyprland-dispatchers.md)). Hooks work on x86_64 only ([`HookSystem.cpp:147-149`][hookArch]), and only one plugin can hook a function ([`:151-155`][hookOnce]). If a hook can't be installed, threecol shows one notification at load and that dispatcher keeps Hyprland's behaviour. The threecol dispatchers below work without hooks.
 - <a id="looping"></a>**Looping.** threecol's dispatchers loop by default: left / right from one end of the Chain to the other, up / down from a side zone's bottom Row to its top, the next / previous dispatchers from the far end of the Chain back to its start, and `cycle_next` from the last floating window back to the start of the Chain. threecol loops in more places than Hyprland: its direction swap and move loop too, where Hyprland's swap stops when it finds no window ([`ConfigActions.cpp:583-586`][swapInDirection]) and its move is the layout's. A looping move follows the normal move rules from the far end, so it fills a Hole only when the Hole is the next step. Global switches turn it off: `wrap.focus` for `focus({ direction })` and the `focus l` / `r` / `u` / `d` dispatchers, `wrap.swap` for `window.swap({ direction })`, `wrap.move` for `window.move({ direction })` and the `move l` / `r` / `u` / `d` dispatchers, `wrap.cycle_next` for `window.cycle_next()` and the `cyclenext` / `cycleprev` dispatchers, `wrap.swap_next` for `window.swap({ next | prev })` and `swapnext` / `swapprev`. Then at an end they do nothing. `noloop` on a `layout("…")` dispatcher stops just that bind; Hyprland's own dispatchers take no `noloop` ([`LuaBindingsDispatchers.cpp:930-944`][swapNextArgs], [`:955-969`][cycleNextArgs]). The `wrap` switches only change threecol's behaviour: with a `binds` switch `false`, under fullscreen or on another layout, Hyprland's runs unchanged.
 - **Floating windows.** `window.cycle_next()` is the way to reach floating windows on a threecol workspace: it walks the tiles, then the floating windows. Every other next / previous dispatcher stays on the tiles.
+- **Focus after close.** When a window closes, focus goes to the window after it on the Chain, or before it if it was last. Hyprland asks the layout, with `input:focus_on_close = 0` ([`Window.cpp:1690-1697`][closeFocus]); this isn't a dispatcher, so it has no switch.
 
 ### Ignored dispatchers
 
 These master and dwindle layout dispatchers do nothing on threecol, with no warning:
 
-| Dispatcher | From |
-|---|---|
-| `hl.dsp.layout("addmaster")`, `"removemaster"` | master layout ([`MasterAlgorithm.cpp:689-751`][masterAdd]) |
-| `hl.dsp.layout("orientationleft")` and the other `orientation…` ones | master layout ([`MasterAlgorithm.cpp:752-775`][masterOrientation]) |
-| `hl.dsp.layout("mfact …")` | master layout ([`MasterAlgorithm.cpp:776-796`][masterMfact]) |
-| `hl.dsp.layout("rollnext")`, `"rollprev"` | master layout ([`MasterAlgorithm.cpp:797-876`][masterRoll]) |
-| `hl.dsp.layout("togglesplit")`, `"swapsplit"`, `"rotatesplit"`, `"movetoroot"`, `"preselect …"`, `"splitratio …"` | dwindle layout ([`DwindleAlgorithm.cpp:681-768`][dwindleMsgs]) |
+```lua
+-- master layout
+hl.dsp.layout("addmaster")        -- and "removemaster"
+hl.dsp.layout("orientationleft")  -- and the other orientation… ones
+hl.dsp.layout("mfact …")
+hl.dsp.layout("rollnext")         -- and "rollprev"
+
+-- dwindle layout
+hl.dsp.layout("togglesplit")      -- and "swapsplit", "rotatesplit",
+                                  -- "movetoroot", "preselect …",
+                                  -- "splitratio …"
+```
+
+Source: the master layout's [`MasterAlgorithm.cpp:689-751`][masterAdd], [`:752-775`][masterOrientation], [`:776-796`][masterMfact] and [`:797-876`][masterRoll]; the dwindle layout's [`DwindleAlgorithm.cpp:681-768`][dwindleMsgs].
 
 ### threecol dispatchers
 
-| Dispatcher | What it does |
-|---|---|
-| `hl.dsp.layout("focus l")`<br>`l` / `r` / `u` / `d` | Chain focus without hooks: `l` / `r` one step along the Chain, `u` / `d` the Row above or below in a side zone, looping as `focus({ direction })` does. With `wrap.focus = false` or `noloop` (`"focus l noloop"`), it stops at the Chain's ends and the zone's edges. On a floating or fullscreen window, it runs Hyprland's direction focus |
-| `hl.dsp.layout("move l")`<br>`l` / `r` / `u` / `d` | Moves the focused tile as `window.move({ direction })` does, looping the same way. With `wrap.move = false` or `noloop` (`"move l noloop"`), it stops at the Chain's ends and the zone's edges. On a floating or fullscreen window, it does nothing |
-| `hl.dsp.layout("resize wider")`<br>`wider` / `narrower` | **Step resize**: the focused zone one `step` wider or narrower. On a floating window, its width grows or shrinks by one `step` share of the workspace, half on each side, so its centre stays put; it shrinks no smaller than one step, so the last shrink can be less than a step, and a window already smaller is left alone |
-| `hl.dsp.layout("resize taller")`<br>`taller` / `shorter` | Step resize of the focused Row; the other Rows give way. On a floating window, its height, the same way |
-| `hl.dsp.layout("reset")` | Puts the workspace's Dividers back to the settings and makes the Rows equal, even with a floating or fullscreen window focused |
+```lua
+-- Chain focus without hooks: l / r one step along the Chain, u / d the Row
+-- above or below in a side zone, looping as focus({ direction }) does.
+-- With wrap.focus = false or noloop ("focus l noloop"), it stops at the
+-- Chain's ends and the zone's edges. On a floating or fullscreen window,
+-- it runs Hyprland's direction focus.
+hl.dsp.layout("focus l")  -- l / r / u / d
+
+-- Moves the focused tile as window.move({ direction }) does, looping the
+-- same way. With wrap.move = false or noloop ("move l noloop"), it stops
+-- at the Chain's ends and the zone's edges. On a floating or fullscreen
+-- window, it does nothing.
+hl.dsp.layout("move l")  -- l / r / u / d
+
+-- Step resize: the focused zone one step wider or narrower. On a floating
+-- window, its width grows or shrinks by one step share of the workspace,
+-- half on each side, so its centre stays put. It shrinks no smaller than
+-- one step, so the last shrink can be less than a step, and a window
+-- already smaller is left alone.
+hl.dsp.layout("resize wider")  -- wider / narrower
+
+-- Step resize of the focused Row; the other Rows give way. On a floating
+-- window, its height, the same way.
+hl.dsp.layout("resize taller")  -- taller / shorter
+
+-- Puts the workspace's Dividers back to the settings and makes the Rows
+-- equal, even with a floating or fullscreen window focused.
+hl.dsp.layout("reset")
+```
 
 `hl.dsp.layout("…")` only reaches the layout of the focused monitor's workspace, or of its special workspace when one is open ([`LayoutManager.cpp:91-104`][layoutMsg]), so on a workspace with another layout these do nothing.
 
@@ -299,28 +450,100 @@ hl.workspace_rule({
 
 ### All settings
 
-| Setting | Type | Default | Per workspace | With Centred Master | Meaning |
-|---|---|---|---|---|---|
-| `left_width` | float | 0.25 | yes | yes, must equal `right_width` ([how](#centred-master)) | Left zone width |
-| `right_width` | float | 0.25 | yes | yes, must equal `left_width` ([how](#centred-master)) | Right zone width (was `stack_width`) |
-| `left_rows` | int or `"unlimited"` | 1 | yes | yes, but not `0` | **Row limit**: most windows the Left zone holds, `0` for no Left zone, or `"unlimited"` for a Stack |
-| `right_rows` | int or `"unlimited"` | `"unlimited"` | yes | yes, but not `0` | **Row limit** of the Right zone, the same way |
-| `fill_first` | `"left"` or `"right"` | `"left"` | yes | yes | The side new windows go to after Master, before the other side |
-| `centre_master` | bool | true | yes | – | **Centred Master**: keep Master in the middle, resizing both sides together (see [below](#centred-master)) |
-| `min_width` | float | 0.10 | no | yes, acts differently ([how](#centred-master)) | Smallest Left / Right width |
-| `min_master_width` | float | 0.20 | no | yes, acts differently ([how](#centred-master)) | Smallest Master width |
-| `min_row_height` | float | 0.10 | no | yes | Smallest Row height (Left and Right); also caps both Row limits |
-| `step` | float | 0.05 | no | yes, acts differently ([how](#centred-master)) | Keyboard resize step |
-| `persist` | bool | true | no | yes | Save Divider positions across reloads and reboots |
-| `wrap.focus` | bool | true | no | yes | `hl.dsp.focus({ direction })` and `focus l` / `r` / `u` / `d` loop along the Chain and inside a side zone (see [looping](#looping)) |
-| `wrap.swap` | bool | true | no | yes | `hl.dsp.window.swap({ direction })` loops the same way |
-| `wrap.move` | bool | true | no | yes | `hl.dsp.window.move({ direction })` and `move l` / `r` / `u` / `d` loop the same way: past one end, a window comes in past the other (see [looping](#looping)) |
-| `wrap.swap_next` | bool | true | no | yes | `hl.dsp.window.swap({ next \| prev })` and `swapnext` / `swapprev` loop from the Chain's end back to its start (see [looping](#looping)) |
-| `wrap.cycle_next` | bool | true | no | yes | `hl.dsp.window.cycle_next()` loops along the Cycle, and `cyclenext` / `cycleprev` along the Chain |
-| `binds.focus` | bool | true | no | yes | `hl.dsp.focus({ direction })` behaves the threecol way, in every direction ([Binds](#hyprland-dispatchers-threecol-changes)) |
-| `binds.swap` | bool | true | no | yes | `hl.dsp.window.swap({ direction })` behaves the threecol way, in every direction |
-| `binds.swap_next` | bool | true | no | yes | `hl.dsp.window.swap({ next \| prev })` follows the Chain |
-| `binds.cycle_next` | bool | true | no | yes | `hl.dsp.window.cycle_next()` walks the Cycle |
+Every setting at its default. The comment above a setting says what it does; the one after it gives its type and whether a Workspace override can set it (`per workspace`) or not (`global`). "Centred Master:" marks where a setting [works differently with Centred Master](#centred-master).
+
+```lua
+hl.config({
+    plugin = {
+        threecol = {
+            -- Left zone width.
+            -- Centred Master: must equal right_width.
+            left_width = 0.25,         -- float · per workspace
+
+            -- Right zone width (was stack_width).
+            -- Centred Master: must equal left_width.
+            right_width = 0.25,        -- float · per workspace
+
+            -- Row limit: most windows the Left zone holds, 0 for no Left
+            -- zone, or "unlimited" for a Stack.
+            -- Centred Master: not 0.
+            left_rows = 1,             -- int or "unlimited" · per workspace
+
+            -- Row limit of the Right zone, the same way.
+            -- Centred Master: not 0.
+            right_rows = "unlimited",  -- int or "unlimited" · per workspace
+
+            -- The side new windows go to after Master, before the other.
+            fill_first = "left",       -- "left" or "right" · per workspace
+
+            -- Centred Master: keep Master in the middle, resizing both
+            -- sides together.
+            centre_master = true,      -- bool · per workspace
+
+            -- Smallest Left / Right width.
+            -- Centred Master: acts differently.
+            min_width = 0.10,          -- float · global
+
+            -- Smallest Master width.
+            -- Centred Master: acts differently.
+            min_master_width = 0.20,   -- float · global
+
+            -- Smallest Row height (Left and Right); also caps both Row
+            -- limits.
+            min_row_height = 0.10,     -- float · global
+
+            -- Keyboard resize step.
+            -- Centred Master: acts differently.
+            step = 0.05,               -- float · global
+
+            -- Save Divider positions across reloads and reboots.
+            persist = true,            -- bool · global
+
+            -- Looping: false stops a dispatcher at the Chain's ends and a
+            -- zone's edges.
+            wrap = {
+                -- focus({ direction }) and focus l / r / u / d loop along
+                -- the Chain and inside a side zone.
+                focus = true,          -- bool · global
+
+                -- window.swap({ direction }) loops the same way.
+                swap = true,           -- bool · global
+
+                -- window.move({ direction }) and move l / r / u / d loop the
+                -- same way: past one end, a window comes in past the other.
+                move = true,           -- bool · global
+
+                -- window.swap({ next | prev }) and swapnext / swapprev loop
+                -- from the Chain's end back to its start.
+                swap_next = true,      -- bool · global
+
+                -- window.cycle_next() loops along the Cycle, and
+                -- cyclenext / cycleprev along the Chain.
+                cycle_next = true,     -- bool · global
+            },
+
+            -- Bind switches: false gives a dispatcher back to Hyprland.
+            binds = {
+                -- focus({ direction }) behaves the threecol way, in every
+                -- direction.
+                focus = true,          -- bool · global
+
+                -- window.swap({ direction }) behaves the threecol way, in
+                -- every direction.
+                swap = true,           -- bool · global
+
+                -- window.swap({ next | prev }) follows the Chain.
+                swap_next = true,      -- bool · global
+
+                -- window.cycle_next() walks the Cycle.
+                cycle_next = true,     -- bool · global
+            },
+        },
+    },
+})
+```
+
+More on the `wrap` switches in [Looping](#looping), and on the `binds` switches in [Hyprland dispatchers threecol changes](#hyprland-dispatchers-threecol-changes) and [Bind switches](#bind-switches).
 
 ### Bind switches
 
@@ -725,7 +948,7 @@ ctest --test-dir build
 
 The unit tests need GoogleTest. Turn them off with `-DTHREECOL_TESTS=OFF`. `-DTHREECOL_WERROR=ON` makes compiler warnings errors.
 
-Before committing, turn on the pre-commit hook once per clone with `git config core.hooksPath .githooks`. On every commit, it checks that code names in backticks in the docs still exist, that the Settings app's Catalogue (`settings/catalogue.toml`) agrees with the registered settings, their defaults and the README's settings and Binds tables, that staged C++ lines follow `.clang-format` (fix them with `git clang-format`), that new comment lines fit 80 columns, and that no staged C++ file has two blank lines in a row. When a commit touches code, CMake files or examples, the hook builds in `build-check/` with warnings as errors, runs the unit tests, and checks `examples/*.lua` with `luac -p`. When a commit touches `settings/`, `tests/resolve_cases.json` or a source the Catalogue is checked against, it runs `pytest settings/`, which needs pytest. When a commit touches `src/core/`, `tests/core/` or `settings/gifs/`, it checks the GIFs: the GIF model against `tests/core`, each GIF against its shot and the engine, the model against the last checked core, and the 705 KB limit for the app's GIFs. `settings/gifs/build.sh` rebuilds stale GIFs; see `settings/gifs/README.md`.
+Before committing, turn on the pre-commit hook once per clone with `git config core.hooksPath .githooks`. On every commit, it checks that code names in backticks in the docs still exist, that the Settings app's Catalogue (`settings/catalogue.toml`) agrees with the registered settings, their defaults and the README's All settings and Binds blocks, that staged C++ lines follow `.clang-format` (fix them with `git clang-format`), that new comment lines fit 80 columns, and that no staged C++ file has two blank lines in a row. When a commit touches code, CMake files or examples, the hook builds in `build-check/` with warnings as errors, runs the unit tests, and checks `examples/*.lua` with `luac -p`. When a commit touches `settings/`, `tests/resolve_cases.json` or a source the Catalogue is checked against, it runs `pytest settings/`, which needs pytest. When a commit touches `src/core/`, `tests/core/` or `settings/gifs/`, it checks the GIFs: the GIF model against `tests/core`, each GIF against its shot and the engine, the model against the last checked core, and the 705 KB limit for the app's GIFs. `settings/gifs/build.sh` rebuilds stale GIFs; see `settings/gifs/README.md`.
 
 To try a build on your live session, point `hl.plugin.load` at `build/threecol.so` (see [Manual install](#manual-install)).
 

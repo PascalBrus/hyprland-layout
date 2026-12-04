@@ -4,8 +4,8 @@
 
 Reads settings/catalogue.toml and checks it, as text, against the settings
 src/plugin/Config.cpp registers, the defaults in src/core/Settings.hpp and
-src/plugin/Config.hpp, the README's "All settings" table and its two Binds
-tables, and the GIF files. The README is checked, never generated. Run from
+src/plugin/Config.hpp, the README's "All settings" block and its two Binds
+sections, and the GIF files. The README is checked, never generated. Run from
 the repo root. Exits 1 and lists each mismatch.
 """
 
@@ -30,18 +30,17 @@ CALL_KINDS = {
 REGISTERED = re.compile(r'([\w:<>]+)\(\s*"plugin:threecol:([\w:]+)"')
 LITERAL = re.compile(r'"plugin:threecol:([\w:]+)"')
 
-# The README's two Binds tables, by the Catalogue's table names.
+# The README's two Binds sections, by the Catalogue's table names.
 BINDS_TABLES = {
     "hyprland": "Hyprland dispatchers threecol changes",
     "threecol": "threecol dispatchers",
 }
-CODE = re.compile(r"`([^`]+)`")
 
-# The All settings table's Type column, by kind.
+# The type in an All settings line's comment, by kind.
 README_TYPES = {
     "fraction": "float",
-    "row_limit": 'int or `"unlimited"`',
-    "side": '`"left"` or `"right"`',
+    "row_limit": 'int or "unlimited"',
+    "side": '"left" or "right"',
     "bool": "bool",
 }
 
@@ -152,84 +151,108 @@ def _show(value) -> str:
 
 
 
-def _table(readme: str, heading: str) -> list[list[str]]:
-    """The rows of the first table under `heading`, as stripped cells."""
+def _blocks(readme: str, heading: str) -> list[list[str]]:
+    """The Lua blocks under `heading`, up to the next heading, as lines."""
     lines = readme.splitlines()
     try:
         start = lines.index(heading)
     except ValueError:
         return []
-    rows = []
+    blocks, block = [], None
     for line in lines[start + 1:]:
-        if line.startswith("|"):
-            rows.append([c.strip() for c in re.split(r"(?<!\\)\|", line)[1:-1]])
-        elif rows or line.startswith("#"):
+        if block is None and line.startswith("#"):
             break
-    return rows[:1] + rows[2:]  # the header, then the rows past the |---| line
+        if line.startswith("```"):
+            if block is None:
+                block = []
+            else:
+                blocks.append(block)
+                block = None
+        elif block is not None:
+            block.append(line)
+    return blocks
 
 
-def _readme_value(cell: str):
-    text = cell.strip("`")
+def _readme_value(text: str):
     if text.startswith('"') and text.endswith('"'):
         return text[1:-1]
     return _cpp_value(text)
 
 
+# An All settings line: `name = default, -- type · scope`.
+SETTING = re.compile(r"^\s*(\w+) = (.+?),\s*-- (.+?) · (.+?)\s*$")
+TABLE_OPEN = re.compile(r"^\s*(\w+) = \{\s*$")
+TABLE_CLOSE = re.compile(r"^\s*\}\)?,?\s*$")
+SCOPES = {"per workspace": True, "global": False}
+
+
 def _all_settings(readme: str, settings: dict) -> list[str]:
-    """The README's All settings rows: name, default and per workspace."""
+    """The README's All settings lines: name, type, default and scope."""
     where = "the README's All settings"
-    rows = _table(readme, "### All settings")
-    if not rows:
-        return [f"{where}: table not found"]
-    header, rows = rows[0], rows[1:]
-    found, seen = [], set()
-    for row in rows:
-        name = row[0].strip("`")
-        if len(row) != len(header):
-            found.append(f"{where}: the row for {name} has {len(row)} cells, not {len(header)}")
+    blocks = _blocks(readme, "### All settings")
+    if not blocks:
+        return [f"{where}: block not found"]
+    found, seen, tables = [], set(), []
+    for line in blocks[0]:
+        if opened := TABLE_OPEN.match(line):
+            tables.append(opened.group(1))
             continue
-        default, per_workspace = _readme_value(row[2]), row[3] == "yes"
+        if TABLE_CLOSE.match(line):
+            tables = tables[:-1]
+            continue
+        setting_line = SETTING.match(line)
+        if not setting_line:
+            continue
+        if "threecol" not in tables:
+            continue
+        key, value, kind, scope = setting_line.groups()
+        name = ".".join(tables[tables.index("threecol") + 1:] + [key])
         seen.add(name)
         if name not in settings:
             found.append(f"{where} has {name}, which the Catalogue doesn't list")
             continue
+        if scope not in SCOPES:
+            found.append(f"{where}: {name} has scope {scope}, not per workspace or global")
+            continue
         setting = settings[name]
-        if row[1] != README_TYPES[setting.kind]:
-            found.append(f"{name}: {where} has type {row[1]}, the Catalogue a {setting.kind} ({README_TYPES[setting.kind]})")
+        default = _readme_value(value)
+        if kind != README_TYPES[setting.kind]:
+            found.append(f"{name}: {where} has type {kind}, the Catalogue a {setting.kind} ({README_TYPES[setting.kind]})")
         if not _same(default, setting.default):
             found.append(f"{name}: {where} has default {_show(default)}, the Catalogue {_show(setting.default)}")
-        if per_workspace != setting.per_workspace:
-            found.append(f"{name}: {where} says per workspace {row[3]}, the Catalogue {'yes' if setting.per_workspace else 'no'}")
+        if SCOPES[scope] != setting.per_workspace:
+            found.append(f"{name}: {where} says {scope}, the Catalogue {'per workspace' if setting.per_workspace else 'global'}")
     for name in settings:
         if name not in seen:
-            found.append(f"{where} has no row for {name}")
+            found.append(f"{where} has no line for {name}")
     return found
 
 
+# A dispatcher line, its comment cut off, and a block's switch comment.
+DISPATCHER = re.compile(r"^(hl\.dsp\..*?)(?:\s+--.*)?$")
+SWITCH = re.compile(r"^-- Switch: (binds\.\w+)")
+
 
 def _binds_tables(readme: str, dispatchers) -> list[str]:
-    """The dispatchers in the README's two Binds tables, both ways, and the
+    """The dispatchers in the README's two Binds sections, both ways, and the
     switch each one names."""
-    rows = {}  # first code name → (table, switch)
+    rows = {}  # dispatcher line → (table, switch)
     found = []
     for table, heading in BINDS_TABLES.items():
-        table_rows = _table(readme, f"### {heading}")
-        if not table_rows:
-            found.append(f"the README's {heading}: table not found")
+        blocks = _blocks(readme, f"### {heading}")
+        if not blocks:
+            found.append(f"the README's {heading}: block not found")
             continue
-        header = table_rows[0]
-        for row in table_rows[1:]:
-            code = CODE.search(row[0])
-            if not code:
-                continue  # e.g. focus after a window closes: not a dispatcher
-            name = code.group(1)
-            if len(row) != len(header):
-                found.append(f"the README's {heading}: the row for {name} has {len(row)} cells, not {len(header)}")
-                continue
-            if name in rows:
-                found.append(f"the README's Binds tables list {name} twice")
-            switch = CODE.search(row[3]) if table == "hyprland" else None
-            rows[name] = (table, switch.group(1) if switch else None)
+        for block in blocks:
+            switch = next((m.group(1) for line in block if (m := SWITCH.match(line))), None)
+            for line in block:
+                code = DISPATCHER.match(line)
+                if not code:
+                    continue
+                name = code.group(1)
+                if name in rows:
+                    found.append(f"the README's Binds sections list {name} twice")
+                rows[name] = (table, switch if table == "hyprland" else None)
 
     listed = {d.readme: d for d in dispatchers}
     for name, (table, switch) in rows.items():
@@ -243,7 +266,7 @@ def _binds_tables(readme: str, dispatchers) -> list[str]:
             found.append(f"{name}: the README's switch is {switch or 'none'}, the Catalogue's {d.binds or 'none'}")
     for name in listed:
         if name not in rows:
-            found.append(f"the Catalogue lists {name}, which neither README Binds table has")
+            found.append(f"the Catalogue lists {name}, which neither README Binds section has")
     return found
 
 
