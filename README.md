@@ -43,7 +43,7 @@ threecol needs **Hyprland 0.57** with the Lua config.
 
    ```sh
    hyprpm update
-   hyprpm add https://github.com/PascalBrus/hyprland-layout
+   hyprpm add https://github.com/PascalBrus/threecol
    hyprpm enable threecol
    ```
 
@@ -72,7 +72,7 @@ threecol needs **Hyprland 0.57** with the Lua config.
 ## Manual install
 
 ```sh
-git clone https://github.com/PascalBrus/hyprland-layout ~/src/threecol
+git clone https://github.com/PascalBrus/threecol ~/src/threecol
 cd ~/src/threecol
 cmake -B build -DCMAKE_BUILD_TYPE=Release -DTHREECOL_TESTS=OFF
 cmake --build build -j

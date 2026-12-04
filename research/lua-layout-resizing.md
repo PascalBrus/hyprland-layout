@@ -1,6 +1,6 @@
 # How can a Lua layout support mouse and keyboard resizing?
 
-Research for [#2](https://github.com/PascalBrus/hyprland-layout/issues/2). Target: Hyprland **0.57.0** with the Lua config, as running here
+Research for [#2](https://github.com/PascalBrus/threecol/issues/2). Target: Hyprland **0.57.0** with the Lua config, as running here
 (`hyprctl version`: tag v0.57.0, commit `0aa6745f705f2c4b0a5004eb019ef76e5bbdb426`).
 Source links point at the `v0.57.0` tag on GitHub, which is the commit the live session was built from.
 Vocabulary follows `GLOSSARY.md` (Zone, Master zone, Left zone, Stack zone, Hole).
